@@ -132,6 +132,8 @@ typedef struct{
   int16_t   wheelR_cnt;
   int16_t   wheelL_cnt;
 #endif
+  int16_t   left_dc_curr;    // Unit: 0.01 A (hoverboard_driver protocol)
+  int16_t   right_dc_curr;   // Unit: 0.01 A (hoverboard_driver protocol)
   int16_t   batVoltage;
   int16_t   boardTemp;
   uint16_t  cmdLed;
@@ -529,6 +531,8 @@ int main(void) {
         Feedback.wheelR_cnt     = (int16_t)odom_r;
         Feedback.wheelL_cnt     = (int16_t)odom_l;
 #endif
+        Feedback.left_dc_curr   = (int16_t)left_dc_curr;
+        Feedback.right_dc_curr  = (int16_t)right_dc_curr;
         Feedback.batVoltage	    = (int16_t)batVoltageCalib;
         Feedback.boardTemp	    = (int16_t)board_temp_deg_c;
 
@@ -539,6 +543,7 @@ int main(void) {
 #ifdef ENABLE_ODOMETRY
                                            ^ Feedback.wheelR_cnt ^ Feedback.wheelL_cnt
 #endif
+                                           ^ Feedback.left_dc_curr ^ Feedback.right_dc_curr
                                            ^ Feedback.batVoltage ^ Feedback.boardTemp ^ Feedback.cmdLed);
 
             HAL_UART_Transmit_DMA(&huart2, (uint8_t *)&Feedback, sizeof(Feedback));
@@ -551,6 +556,7 @@ int main(void) {
 #ifdef ENABLE_ODOMETRY
                                            ^ Feedback.wheelR_cnt ^ Feedback.wheelL_cnt
 #endif
+                                           ^ Feedback.left_dc_curr ^ Feedback.right_dc_curr
                                            ^ Feedback.batVoltage ^ Feedback.boardTemp ^ Feedback.cmdLed);
 
             HAL_UART_Transmit_DMA(&huart3, (uint8_t *)&Feedback, sizeof(Feedback));

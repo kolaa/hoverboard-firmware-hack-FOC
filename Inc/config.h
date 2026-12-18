@@ -323,6 +323,11 @@
 
 // ############################ VARIANT_USART SETTINGS ############################
 #ifdef VARIANT_USART
+  // Speed mode: the ROS driver (hoverboard_driver) sends wheel speed in RPM.
+  // With N_MOT_MAX=1000 the speed target is applied 1:1 in RPM.
+  #undef  CTRL_MOD_REQ
+  #define CTRL_MOD_REQ           SPD_MODE
+
   // #define SIDEBOARD_SERIAL_USART2 0
   #define CONTROL_SERIAL_USART2  0    // left sensor board cable, disable if ADC or PPM is used! For Arduino control check the hoverSerial.ino
   #define FEEDBACK_SERIAL_USART2      // left sensor board cable, disable if ADC or PPM is used!
