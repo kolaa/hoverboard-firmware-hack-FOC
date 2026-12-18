@@ -113,6 +113,17 @@
 #define STARTUP_DELAY_MS        500       // startup delay [ms] before power latch is activated. Prevents spurious power-on from brief supply glitches (e.g. UART back-powering).
 // ######################## END OF TEMPERATURE ###############################
 
+
+// ############################### POWER BUTTON ###############################
+/* DISABLE_BUTTON: disables the power-button input and the power-latch output.
+ * Enable this if the board is powered externally instead of by the power button,
+ * e.g. if a voltage is injected into the button input.
+ * The board then stays on only while external power is present, and the button
+ * related functions (power off by button, ADC calibration, ...) are disabled.
+ */
+#define DISABLE_BUTTON
+// ######################## END OF POWER BUTTON ###############################
+
 // ############################### ODOMETRY ######################################
 // #define ENABLE_ODOMETRY                   // [-] Enable hall sensor tick counters for wheel odometry (adds wheelR_cnt / wheelL_cnt to serial feedback)
 // ########################### END OF ODOMETRY ###################################

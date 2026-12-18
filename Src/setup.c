@@ -400,8 +400,10 @@ void MX_GPIO_Init(void) {
 
   GPIO_InitStruct.Pull = GPIO_NOPULL;
 
+  #ifndef DISABLE_BUTTON
   GPIO_InitStruct.Pin = BUTTON_PIN;
   HAL_GPIO_Init(BUTTON_PORT, &GPIO_InitStruct);
+  #endif
 
 
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
@@ -412,8 +414,10 @@ void MX_GPIO_Init(void) {
   GPIO_InitStruct.Pin = BUZZER_PIN;
   HAL_GPIO_Init(BUZZER_PORT, &GPIO_InitStruct);
 
+  #ifndef DISABLE_BUTTON
   GPIO_InitStruct.Pin = OFF_PIN;
   HAL_GPIO_Init(OFF_PORT, &GPIO_InitStruct);
+  #endif
 
 
   GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;

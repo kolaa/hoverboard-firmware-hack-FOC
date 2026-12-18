@@ -145,6 +145,14 @@
 #define BUTTON_PORT GPIOB
 #endif
 
+// DISABLE_BUTTON: the power button input and the power latch output are not used
+#ifdef DISABLE_BUTTON
+#undef BUTTON_PIN
+#undef BUTTON_PORT
+#undef OFF_PIN
+#undef OFF_PORT
+#endif
+
 #if BOARD_VARIANT == 0
 #define CHARGER_PIN GPIO_PIN_12
 #define CHARGER_PORT GPIOA

@@ -497,6 +497,7 @@ void calcAvgSpeed(void) {
  * - press the power button to confirm or wait for the 20 sec timeout
  * The Values will be saved to flash. Values are persistent if you flash with platformio. To erase them, make a full chip erase.
  */
+#ifndef DISABLE_BUTTON
 void adcCalibLim(void) {
 #ifdef AUTO_CALIBRATION_ENA
   calcAvgSpeed();
@@ -602,6 +603,7 @@ void adcCalibLim(void) {
 #endif
 #endif  // AUTO_CALIBRATION_ENA
 }
+#endif  // DISABLE_BUTTON
  /*
  * Update Maximum Motor Current Limit (via ADC1) and Maximum Speed Limit (via ADC2)
  * Procedure:
@@ -609,6 +611,7 @@ void adcCalibLim(void) {
  * - move and hold the pots to a desired limit position for Current and Speed
  * - press the power button to confirm or wait for the 10 sec timeout
  */
+#ifndef DISABLE_BUTTON
 void updateCurSpdLim(void) {
   calcAvgSpeed();
   if (speedAvgAbs > 5) {    // do not enter this mode if motors are spinning
@@ -659,6 +662,7 @@ void updateCurSpdLim(void) {
 
 #endif
 }
+#endif  // DISABLE_BUTTON
 
  /*
  * Standstill Hold Function
@@ -1570,12 +1574,17 @@ void poweroff(void) {
     HAL_Delay(100);
   }
   saveConfig();
+  #ifndef DISABLE_BUTTON
   HAL_GPIO_WritePin(OFF_PORT, OFF_PIN, GPIO_PIN_RESET);
+  #else
+  buzzerFreq = 0;   // no power latch to cut the supply: stop the buzzer before waiting
+  #endif
   while(1) {}
 }
 
 
 void poweroffPressCheck(void) {
+  #ifndef DISABLE_BUTTON
   #if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
     if(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
       uint16_t cnt_press = 0;
@@ -1635,6 +1644,7 @@ void poweroffPressCheck(void) {
       poweroff();                                             // release power-latch
     }
   #endif
+  #endif  // DISABLE_BUTTON
 }
 
 
