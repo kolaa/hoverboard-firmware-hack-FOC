@@ -426,6 +426,9 @@ int main(void) {
       ControlSafetyOutput safeOut = ControlSafety_Update(&motorSafety, &safeIn);
       controlState = (uint8_t)safeOut.state;
 
+      if (safeOut.resetNeutral) {
+        resetNeutralConfirmation();       // a new latch appeared: discard the old confirmation
+      }
       if (safeOut.rearmed) {
         controlTimeoutLatched = 0;        // re-armed after neutral
         /* Reset the whole command chain and set the outputs atomically

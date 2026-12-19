@@ -25,6 +25,21 @@ static ControlSafetyInput neutralInput(uint32_t now) {
   return in;
 }
 
+/* Same as the firmware main loop: when the module asks for a neutral reset,
+ * discard the confirmation and start a new sequence; when it re-arms, clear
+ * the emergency latch. */
+static ControlSafetyOutput step(ControlSafety *cs, ControlSafetyInput *in) {
+  ControlSafetyOutput out = ControlSafety_Update(cs, in);
+  if (out.resetNeutral) {
+    in->neutralFrames  = 0;
+    in->neutralStartMs = in->nowMs;
+  }
+  if (out.rearmed) {
+    in->timeoutLatched = 0;
+  }
+  return out;
+}
+
 int main(void) {
   ControlSafety cs;
   ControlSafetyOutput out;
@@ -34,7 +49,7 @@ int main(void) {
   {
     ControlSafetyInput in = {0};
     in.nowMs = 100;
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
     CHECK(out.state == CS_COMM_LOST);
   }
@@ -43,7 +58,7 @@ int main(void) {
   {
     ControlSafetyInput in = neutralInput(200);
     in.neutralFrames = 0;
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
   }
 
@@ -51,7 +66,7 @@ int main(void) {
   {
     ControlSafetyInput in = neutralInput(300);
     in.neutralFrames = 1;
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
   }
 
@@ -59,34 +74,34 @@ int main(void) {
   {
     ControlSafetyInput in = neutralInput(400);
     in.neutralStartMs = 400 - 30;
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
   }
 
   // 5. Neutral for 100 ms with enough frames -> armed
   {
     ControlSafetyInput in = neutralInput(500);
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 1);
     CHECK(out.rearmed == 1);
     CHECK(out.state == CS_RUNNING);
   }
 
-  // 6. Running: a non-neutral frame resets the confirmation, but keeps running
+  // 6. Running: a non-neutral frame does not stop the motors by itself
   {
     ControlSafetyInput in = neutralInput(600);
     in.neutralFrames = 0;
     in.motorEnabled  = 1;
-    out = ControlSafety_Update(&cs, &in);
-    CHECK(out.armed == 1);          // still running (no arming involved)
+    out = step(&cs, &in);
+    CHECK(out.armed == 1);
   }
 
-  // 7. Communication loss: emergency disable, then neutral is required again
+  // 7. Communication loss: emergency disable
   {
     ControlSafetyInput in = neutralInput(700);
     in.motorEnabled = 1;
     in.commandFresh = 0;           // stale command (> timeout)
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
     CHECK(out.state != CS_RUNNING);
   }
@@ -95,14 +110,14 @@ int main(void) {
   {
     ControlSafetyInput in = neutralInput(800);
     in.neutralFrames = 0;
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
   }
 
   // 9. Confirmed neutral again -> armed
   {
     ControlSafetyInput in = neutralInput(1000);
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 1);
   }
 
@@ -111,7 +126,7 @@ int main(void) {
     ControlSafety_Init(&cs);
     ControlSafetyInput in = neutralInput(1100);
     in.errCode = 1;
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
   }
 
@@ -120,40 +135,93 @@ int main(void) {
     ControlSafety_Init(&cs);
     ControlSafetyInput in = neutralInput(1200);
     in.buttonInhibit = 1;
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
   }
 
-  // 12. Timeout latch: a neutral sequence started BEFORE the latch cannot re-arm,
-  //     a new one after the latch re-arms and clears the latch
+  // 12. Latch while RUNNING with a fresh command: must leave RUNNING and reset neutral
   {
     ControlSafety_Init(&cs);
-    ControlSafetyInput in = neutralInput(1300);
-    in.timeoutLatched = 1;
-    out = ControlSafety_Update(&cs, &in);
+    ControlSafetyInput in = neutralInput(1200);
+    out = step(&cs, &in);
+    CHECK(out.armed == 1);                       // now RUNNING
+    in.motorEnabled   = 1;
+    in.nowMs          = 1300;
+    in.timeoutLatched = 1;                       // FOC latched the timeout
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
-    in.neutralFrames = 6;              // one more frame, same (pre-latch) sequence
-    in.nowMs = 1310;
-    out = ControlSafety_Update(&cs, &in);
-    CHECK(out.armed == 0);
-    in.neutralStartMs = 1320;           // new sequence after the latch
-    in.neutralFrames = 5;
-    in.nowMs = 1450;
-    out = ControlSafety_Update(&cs, &in);
+    CHECK(out.state == CS_WAIT_NEUTRAL);
+    CHECK(out.resetNeutral == 1);
+
+    // 13. Continue with 50 neutral frames: exactly one re-arm, latch cleared by the caller
+    int rearmed = 0;
+    for (int k = 1; k <= 50; k++) {
+      in.nowMs         = 1300 + (uint32_t)k * 10;
+      in.neutralFrames = (uint16_t)k;
+      out = step(&cs, &in);
+      rearmed += out.rearmed;
+    }
+    CHECK(rearmed == 1);
     CHECK(out.armed == 1);
-    CHECK(out.rearmed == 1);
   }
 
-  // 13. HAL_GetTick wrap-around
+  // 14. Repeated communication loss right after re-arming
+  {
+    ControlSafetyInput in = neutralInput(1900);
+    in.motorEnabled = 1;
+    in.nowMs        = 2000;
+    in.commandFresh = 0;
+    out = step(&cs, &in);
+    CHECK(out.armed == 0);
+    in.commandFresh  = 1;
+    in.neutralFrames = 0;                       // no new neutral sequence yet
+    in.nowMs         = 2010;
+    out = step(&cs, &in);
+    CHECK(out.armed == 0);
+  }
+
+  // 15. Second fault during the neutral confirmation resets it
+  {
+    ControlSafety_Init(&cs);
+    ControlSafetyInput in = neutralInput(5000);
+    in.timeoutLatched = 1;
+    out = step(&cs, &in);                       // latch observed, neutral reset at 5000
+    CHECK(out.resetNeutral == 1);
+    in.nowMs         = 5050;
+    in.neutralFrames = 3;                      // 50 ms only
+    out = step(&cs, &in);
+    CHECK(out.armed == 0);
+    in.nowMs         = 5060;
+    in.commandFresh  = 0;                      // communication lost again
+    out = step(&cs, &in);
+    CHECK(out.armed == 0);
+    in.nowMs         = 5070;
+    in.commandFresh  = 1;
+    in.neutralFrames = 0;                      // firmware reset the confirmation
+    out = step(&cs, &in);
+    CHECK(out.armed == 0);
+  }
+
+  // 16. Motor error at the communication recovery -> blocked
+  {
+    ControlSafety_Init(&cs);
+    ControlSafetyInput in = neutralInput(6000);
+    in.timeoutLatched = 1;
+    in.errCode = 1;
+    out = step(&cs, &in);
+    CHECK(out.armed == 0);
+  }
+
+  // 17. HAL_GetTick wrap-around
   {
     ControlSafety_Init(&cs);
     ControlSafetyInput in = neutralInput(0x00000010);   // wrapped
     in.neutralStartMs = 0xFFFFFF00;                      // 0x110 ms earlier (mod 2^32)
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 1);
   }
 
-  // 14. Enabled externally but module not running: it must not arm silently
+  // 18. Enabled externally but no confirmation: it must not arm silently
   {
     ControlSafety_Init(&cs);
     ControlSafetyInput in = {0};
@@ -162,81 +230,7 @@ int main(void) {
     in.commandFresh = 1;
     in.motorEnabled = 1;          // inconsistency (e.g. after a button poweroff)
     in.neutralFrames = 0;
-    out = ControlSafety_Update(&cs, &in);
-    CHECK(out.armed == 0);
-  }
-
-  // 15. Latch -> communication back -> 50 neutral frames -> exactly one re-arm
-  {
-    ControlSafety_Init(&cs);
-    ControlSafetyInput in = neutralInput(2000);
-    in.timeoutLatched = 1;
-    in.motorEnabled   = 1;
-    out = ControlSafety_Update(&cs, &in);
-    CHECK(out.armed == 0);
-    int rearmed = 0;
-    for (int k = 1; k <= 50; k++) {
-      in.nowMs          = 2000 + (uint32_t)k * 10;
-      in.neutralFrames  = (uint16_t)k;
-      in.neutralStartMs = 2000;          // sequence started at/after the latch
-      out = ControlSafety_Update(&cs, &in);
-      rearmed += out.rearmed;
-    }
-    CHECK(rearmed == 1);
-    CHECK(out.armed == 1);
-  }
-
-  // 16. Latch -> recovery with a non-neutral command -> blocked
-  {
-    ControlSafety_Init(&cs);
-    ControlSafetyInput in = neutralInput(3000);
-    in.timeoutLatched = 1;
-    (void)ControlSafety_Update(&cs, &in);
-    in.neutralFrames = 0;
-    in.nowMs = 3100;
-    out = ControlSafety_Update(&cs, &in);
-    CHECK(out.armed == 0);
-  }
-
-  // 17. Neutral before the fault -> fault -> one new frame -> blocked
-  {
-    ControlSafety_Init(&cs);
-    ControlSafetyInput in = neutralInput(4000);   // sequence from 3850
-    in.motorEnabled   = 1;
-    in.timeoutLatched = 1;
-    (void)ControlSafety_Update(&cs, &in);          // latch at 4000
-    in.nowMs         = 4010;
-    in.neutralFrames = 6;                          // one new frame, old sequence
-    out = ControlSafety_Update(&cs, &in);
-    CHECK(out.armed == 0);
-  }
-
-  // 18. Second fault during the neutral confirmation resets it
-  {
-    ControlSafety_Init(&cs);
-    ControlSafetyInput in = neutralInput(5000);
-    in.timeoutLatched = 1;
-    (void)ControlSafety_Update(&cs, &in);
-    in.nowMs          = 5200;                      // neutral sequence in progress
-    in.neutralFrames  = 10;
-    in.neutralStartMs = 5100;
-    in.commandFresh   = 0;                        // new fault
-    out = ControlSafety_Update(&cs, &in);
-    CHECK(out.armed == 0);
-    in.commandFresh  = 1;
-    in.neutralFrames = 0;                         // firmware resets the confirmation
-    in.nowMs         = 5210;
-    out = ControlSafety_Update(&cs, &in);
-    CHECK(out.armed == 0);
-  }
-
-  // 19. Motor error at the communication recovery -> blocked
-  {
-    ControlSafety_Init(&cs);
-    ControlSafetyInput in = neutralInput(6000);
-    in.timeoutLatched = 1;
-    in.errCode = 1;
-    out = ControlSafety_Update(&cs, &in);
+    out = step(&cs, &in);
     CHECK(out.armed == 0);
   }
 

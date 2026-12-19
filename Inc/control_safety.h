@@ -21,8 +21,7 @@ typedef enum {
 
 typedef struct {
   cs_state_t state;
-  uint32_t   latchMs;     // time when the emergency timeout was latched
-  uint8_t    latchSeen;    // latch already observed (to remember latchMs once)
+  uint8_t    latchSeen;    // emergency latch already observed
 } ControlSafety;
 
 typedef struct {
@@ -41,6 +40,7 @@ typedef struct {
   cs_state_t state;
   uint8_t    armed;        // motors may run
   uint8_t    rearmed;      // arming transition: clear the latch, beep, reset command chain
+  uint8_t    resetNeutral; // latch appeared: caller must discard the neutral confirmation
 } ControlSafetyOutput;
 
 void ControlSafety_Init(ControlSafety *cs);
