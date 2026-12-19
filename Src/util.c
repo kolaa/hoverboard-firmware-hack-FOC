@@ -29,6 +29,7 @@
 #include "util.h"
 #include "frame_parser.h"
 #include "dma_ring.h"
+#include "arm_session.h"
 #include "BLDC_controller.h"
 #include "rtwtypes.h"
 #include "comms.h"
@@ -1251,9 +1252,19 @@ typedef struct {
 _Static_assert(sizeof(SerialArmCommand) == 10, "SerialArmCommand layout changed");
 _Static_assert(sizeof(SerialArmStatus)  == 14, "SerialArmStatus layout changed");
 
-static uint16_t armSessionLast = 0;
-static uint16_t armSeqLast     = 0;
-static uint8_t  armCmdLast     = 0;
+static ArmSession armSession;
+static uint8_t  armCmdLast      = 0;
+
+#if defined(FEEDBACK_SERIAL_USART2)
+static SerialArmStatus armStatusNext_L;
+static SerialArmStatus armStatusDma_L;
+static uint8_t armStatusPending_L = 0;
+#endif
+#if defined(FEEDBACK_SERIAL_USART3)
+static SerialArmStatus armStatusNext_R;
+static SerialArmStatus armStatusDma_R;
+static uint8_t armStatusPending_R = 0;
+#endif
 
 /* CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF). Must match the ROS2 driver. */
 static uint16_t crc16CcittFalse(const uint8_t *data, uint32_t len) {
@@ -1286,14 +1297,34 @@ static void sendArmStatus(uint8_t state, uint8_t command, uint8_t result, uint8_
   s.sequence   = seq;
   s.crc        = crc16CcittFalse((const uint8_t *)&s, sizeof(s) - 2);
 
+  /* Queue the frame: it is sent with DMA as soon as the UART is free, so an
+   * acknowledgement is not silently lost when a feedback frame is running. */
   #if defined(FEEDBACK_SERIAL_USART2)
-    if (huart2.gState == HAL_UART_STATE_READY) {
-      HAL_UART_Transmit(&huart2, (uint8_t *)&s, sizeof(s), 20);
+    armStatusNext_L    = s;               // latest status wins
+    armStatusPending_L = 1;
+  #endif
+  #if defined(FEEDBACK_SERIAL_USART3)
+    armStatusNext_R    = s;
+    armStatusPending_R = 1;
+  #endif
+}
+
+/* Start the pending ARM status transfers (priority over feedback/diagnostics) */
+void armStatusService(void) {
+  #if defined(FEEDBACK_SERIAL_USART2)
+    if (armStatusPending_L && huart2.gState == HAL_UART_STATE_READY) {
+      armStatusDma_L = armStatusNext_L;
+      if (HAL_UART_Transmit_DMA(&huart2, (uint8_t *)&armStatusDma_L, sizeof(armStatusDma_L)) == HAL_OK) {
+        armStatusPending_L = 0;
+      }
     }
   #endif
   #if defined(FEEDBACK_SERIAL_USART3)
-    if (huart3.gState == HAL_UART_STATE_READY) {
-      HAL_UART_Transmit(&huart3, (uint8_t *)&s, sizeof(s), 20);
+    if (armStatusPending_R && huart3.gState == HAL_UART_STATE_READY) {
+      armStatusDma_R = armStatusNext_R;
+      if (HAL_UART_Transmit_DMA(&huart3, (uint8_t *)&armStatusDma_R, sizeof(armStatusDma_R)) == HAL_OK) {
+        armStatusPending_R = 0;
+      }
     }
   #endif
 }
@@ -1307,7 +1338,7 @@ void sendArmStateIfChanged(void) {
     uint8_t reason = ARM_REASON_NONE;
     if (state == ARM_STATE_DISARMED && controlTimeoutLatched) reason = ARM_REASON_EMERGENCY;
     lastState = state;
-    sendArmStatus(state, armCmdLast, ARM_RESULT_OK, reason, armSessionLast, armSeqLast);
+    sendArmStatus(state, armCmdLast, ARM_RESULT_OK, reason, armSession.activeSession, armSession.lastSequence);
   }
 }
 
@@ -1319,50 +1350,40 @@ static void handleArmCommand(SerialArmCommand *cmd) {
     return;
   }
 
-  uint8_t result = ARM_RESULT_OK;
-  uint8_t reason = ARM_REASON_NONE;
+  ArmRequest req;
+  req.session       = cmd->session_id;
+  req.sequence      = cmd->sequence;
+  req.command       = cmd->command;
+  req.motorFault    = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 1 : 0;
+  req.buttonInhibit = buttonInhibit;
+  req.inputValid    = (timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen ||
+                       ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS)) ? 0 : 1;
+  req.neutral       = (ABS(input1[inIdx].cmd) < 50 && ABS(input2[inIdx].cmd) < 50) ? 1 : 0;
 
-  /* Ignore duplicated / delayed requests of the same session */
-  if (cmd->session_id == armSessionLast && (int16_t)(cmd->sequence - armSeqLast) <= 0) {
-    result = ARM_RESULT_REJECTED;
-    reason = ARM_REASON_STALE;
-  } else {
-    armSessionLast = cmd->session_id;
-    armSeqLast     = cmd->sequence;
-    armCmdLast     = cmd->command;
+  ArmDecision dec = ArmSession_Handle(&armSession, &req);
 
-    if (cmd->command == ARM_CMD_DISARM) {
-      armRequested = 0;
-      enable = 0;
-      LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
-      RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
-    } else if (cmd->command == ARM_CMD_ARM) {
-      if (rtY_Left.z_errCode || rtY_Right.z_errCode) {
-        result = ARM_RESULT_REJECTED; reason = ARM_REASON_MOTOR_FAULT;
-      } else if (buttonInhibit) {
-        result = ARM_RESULT_REJECTED; reason = ARM_REASON_BUTTON;
-      } else if (timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen ||
-                 ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS)) {
-        result = ARM_RESULT_REJECTED; reason = ARM_REASON_NO_INPUT;
-      } else if (ABS(input1[inIdx].cmd) >= 50 || ABS(input2[inIdx].cmd) >= 50) {
-        result = ARM_RESULT_REJECTED; reason = ARM_REASON_NOT_NEUTRAL;
-      } else {
-        armRequested = 1;
-        resetNeutralConfirmation();   // renewed neutral confirmation after ARM
-      }
-    } else {
-      result = ARM_RESULT_REJECTED; reason = ARM_REASON_BAD_COMMAND;
-    }
+  if (dec.disarm) {
+    /* Idempotent, also for a stale DISARM: always disable */
+    armRequested = 0;
+    enable = 0;
+    LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
+    RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+    armCmdLast = ARM_CMD_DISARM;
+  } else if (dec.armGranted) {
+    armRequested = 1;
+    armCmdLast   = ARM_CMD_ARM;
+    resetNeutralConfirmation();          // renewed neutral confirmation after ARM
   }
 
-  uint8_t state = armStateNow();
-  if (cmd->command == ARM_CMD_DISARM) state = ARM_STATE_DISARMED;
-  sendArmStatus(state, cmd->command, result, reason, cmd->session_id, cmd->sequence);
+  /* Always report the actual state of the controller */
+  sendArmStatus(armStateNow(), cmd->command, dec.result, dec.reason,
+                cmd->session_id, cmd->sequence);
 }
 
 #else
 /* No serial control input in this variant: ARM/DISARM is not supported */
 void sendArmStateIfChanged(void) { }
+void armStatusService(void) { }
 #endif
 
 

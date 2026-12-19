@@ -455,6 +455,11 @@
               <FilePath>..\Src\frame_parser.c</FilePath>
             </File>
             <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
+            </File>
+            <File>
               <FileName>control_safety.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_safety.c</FilePath>
@@ -1028,6 +1033,11 @@
               <FileName>frame_parser.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\frame_parser.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
             </File>
             <File>
               <FileName>control_safety.c</FileName>
@@ -1674,6 +1684,11 @@
               <FilePath>..\Src\frame_parser.c</FilePath>
             </File>
             <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
+            </File>
+            <File>
               <FileName>control_safety.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_safety.c</FilePath>
@@ -2316,6 +2331,11 @@
               <FileName>frame_parser.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\frame_parser.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
             </File>
             <File>
               <FileName>control_safety.c</FileName>
@@ -2962,6 +2982,11 @@
               <FilePath>..\Src\frame_parser.c</FilePath>
             </File>
             <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
+            </File>
+            <File>
               <FileName>control_safety.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_safety.c</FilePath>
@@ -3604,6 +3629,11 @@
               <FileName>frame_parser.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\frame_parser.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
             </File>
             <File>
               <FileName>control_safety.c</FileName>
@@ -4250,6 +4280,11 @@
               <FilePath>..\Src\frame_parser.c</FilePath>
             </File>
             <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
+            </File>
+            <File>
               <FileName>control_safety.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_safety.c</FilePath>
@@ -4894,6 +4929,11 @@
               <FilePath>..\Src\frame_parser.c</FilePath>
             </File>
             <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
+            </File>
+            <File>
               <FileName>control_safety.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_safety.c</FilePath>
@@ -5469,6 +5509,11 @@
               <FilePath>..\Src\frame_parser.c</FilePath>
             </File>
             <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
+            </File>
+            <File>
               <FileName>control_safety.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_safety.c</FilePath>
@@ -6042,6 +6087,11 @@
               <FileName>frame_parser.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\frame_parser.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_session.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_session.c</FilePath>
             </File>
             <File>
               <FileName>control_safety.c</FileName>

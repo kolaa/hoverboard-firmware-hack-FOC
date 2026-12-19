@@ -538,7 +538,8 @@ int main(void) {
 
     uint32_t loopT0 = DWT->CYCCNT;        // main loop duration measurement
     lastMainLoopTick = HAL_GetTick();     // main loop is alive: checked by the FOC interrupt
-    readCommand();                        // Read Command: input1[inIdx].cmd, input2[inIdx].cmd
+    armStatusService();                  // ARM acknowledgement has priority over feedback/diagnostics
+    readCommand();                       // Read Command: input1[inIdx].cmd, input2[inIdx].cmd
     calcAvgSpeed();                       // Calculate average measured speed: speedAvg, speedAvgAbs
 
     #ifndef VARIANT_TRANSPOTTER
@@ -552,10 +553,11 @@ int main(void) {
         resetNeutralConfirmation();
       }
 
-      /* ARM permission is revoked once on a fault (not continuously, so a new
-       * ARM sent after the fault is not immediately discarded again). */
+      /* ARM permission is revoked once on a fault or loss of the command stream
+       * (not continuously, so a new ARM sent afterwards is not discarded again). */
       static uint8_t revokePrev = 0;
-      uint8_t revoke = (controlTimeoutLatched || errCode || buttonInhibit) ? 1 : 0;
+      uint8_t revoke = (controlTimeoutLatched || errCode || buttonInhibit ||
+                        cmdStale || inputTimeout) ? 1 : 0;
       if (revoke && !revokePrev) {
         armRequested = 0;
       }

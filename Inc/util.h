@@ -82,6 +82,7 @@ extern volatile uint8_t  controlTimeoutLatched; // control timeout occurred: neu
 extern volatile uint8_t  buttonInhibit;         // power button sequence in progress: no motor arming
 extern volatile uint8_t  armRequested;          // explicit ARM received (REQUIRE_EXPLICIT_ARM)
 void sendArmStateIfChanged(void);
+void armStatusService(void);
 extern volatile uint32_t uartErrorCount;        // UART hardware error counter
 extern volatile uint32_t checksumErrorCount;    // rejected frames due to a bad checksum
 extern volatile uint32_t uartDmaOverflowCount;  // circular DMA buffer overrun
