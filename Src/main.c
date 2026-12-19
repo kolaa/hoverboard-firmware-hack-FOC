@@ -221,12 +221,13 @@ static uint16_t diagnosticsChecksum(const SerialDiagnostics *d) {
 #if defined(FEEDBACK_SERIAL_USART2)
 static SerialDiagnostics diagTx_L;
 static uint8_t diagPending_L = 0;
+static uint8_t diagPendingType_L = 0;
 #endif
 #if defined(FEEDBACK_SERIAL_USART3)
 static SerialDiagnostics diagTx_R;
 static uint8_t diagPending_R = 0;
+static uint8_t diagPendingType_R = 0;
 #endif
-static uint8_t  diagPendingType = 0;
 static uint16_t diagMissedCount = 0;
 
 /* Fill the diagnostics (type 0) or firmware info (type 1) frame */
@@ -265,21 +266,27 @@ static void fillDiagnostics(SerialDiagnostics *d, uint8_t type) {
   d->checksum        = diagnosticsChecksum(d);
 }
 
-/* Request a diagnostics frame. It is sent as soon as the UART is free. */
+/* Request a diagnostics frame. It is sent as soon as the UART is free.
+ * Firmware info (type 1) has priority over the periodic diagnostics. */
 void sendDiagnostics(uint8_t type) {
-  diagPendingType = type;
   #if defined(FEEDBACK_SERIAL_USART2)
-    if (diagPending_L) {
-      if (diagMissedCount < 0xFFFF) diagMissedCount++;
-    } else {
+    if (!diagPending_L) {
       diagPending_L = 1;
+      diagPendingType_L = type;
+    } else if (type == 1) {
+      diagPendingType_L = 1;
+    } else if (diagMissedCount < 0xFFFF) {
+      diagMissedCount++;
     }
   #endif
   #if defined(FEEDBACK_SERIAL_USART3)
-    if (diagPending_R) {
-      if (diagMissedCount < 0xFFFF) diagMissedCount++;
-    } else {
+    if (!diagPending_R) {
       diagPending_R = 1;
+      diagPendingType_R = type;
+    } else if (type == 1) {
+      diagPendingType_R = 1;
+    } else if (diagMissedCount < 0xFFFF) {
+      diagMissedCount++;
     }
   #endif
 }
@@ -289,7 +296,7 @@ void sendDiagnostics(uint8_t type) {
 void diagnosticsService(void) {
   #if defined(FEEDBACK_SERIAL_USART2)
     if (diagPending_L && huart2.gState == HAL_UART_STATE_READY) {
-      fillDiagnostics(&diagTx_L, diagPendingType);
+      fillDiagnostics(&diagTx_L, diagPendingType_L);
       if (HAL_UART_Transmit_DMA(&huart2, (uint8_t *)&diagTx_L, sizeof(diagTx_L)) == HAL_OK) {
         diagPending_L = 0;
       }
@@ -297,7 +304,7 @@ void diagnosticsService(void) {
   #endif
   #if defined(FEEDBACK_SERIAL_USART3)
     if (diagPending_R && huart3.gState == HAL_UART_STATE_READY) {
-      fillDiagnostics(&diagTx_R, diagPendingType);
+      fillDiagnostics(&diagTx_R, diagPendingType_R);
       if (HAL_UART_Transmit_DMA(&huart3, (uint8_t *)&diagTx_R, sizeof(diagTx_R)) == HAL_OK) {
         diagPending_R = 0;
       }
@@ -453,8 +460,6 @@ int main(void) {
   printf("Firmware %u.%u.%u (%s), reset reason: 0x%04X\r\n",
          FW_VERSION_MAJOR, FW_VERSION_MINOR, FW_VERSION_PATCH, GIT_COMMIT, resetReason);
   #endif
-  sendDiagnostics(1);   // firmware info frame (version, reset reason)
-  diagLastTick = HAL_GetTick();
 
   HAL_ADC_Start(&hadc1);
   HAL_ADC_Start(&hadc2);
@@ -510,6 +515,11 @@ int main(void) {
   #ifndef VARIANT_TRANSPOTTER
   ControlSafety_Init(&motorSafety);
   #endif
+  /* Firmware info is requested here, after all the blocking startup
+   * operations (melody, ...), so it is not overwritten by the periodic
+   * diagnostics before being sent. */
+  sendDiagnostics(1);
+  diagLastTick = HAL_GetTick();
   lastMainLoopTick = lastValidCommandTick = HAL_GetTick();
   while(1) {
     iwdgRefresh();                      // reload the watchdog in every pass of the main loop
