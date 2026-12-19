@@ -36,6 +36,8 @@
 #endif
 
 void SystemClock_Config(void);
+static void MX_IWDG_Init(void);
+void iwdgRefresh(void);
 
 //------------------------------------------------------------------------
 // Global variables set externally
@@ -52,6 +54,8 @@ extern volatile adc_buf_t adc_buffer;
 
 extern UART_HandleTypeDef huart2;
 extern UART_HandleTypeDef huart3;
+
+IWDG_HandleTypeDef hiwdg;
 
 volatile uint8_t uart_buf[200];
 
@@ -139,7 +143,72 @@ typedef struct{
   uint16_t  cmdLed;
   uint16_t  checksum;
 } SerialFeedback;
-static SerialFeedback Feedback;
+#if defined(FEEDBACK_SERIAL_USART2)
+static SerialFeedback Feedback_L;      // separate buffer per UART: DMA must not send a buffer being modified
+#endif
+#if defined(FEEDBACK_SERIAL_USART3)
+static SerialFeedback Feedback_R;
+#endif
+
+/* Fill the feedback frame. Must only be called when the UART is ready to
+ * transmit, otherwise the DMA source buffer could be modified while sent. */
+static void feedbackPrepare(SerialFeedback *fb, uint16_t cmdLed) {
+  fb->start        = (uint16_t)SERIAL_START_FRAME;
+  fb->cmd1         = (int16_t)input1[inIdx].cmd;
+  fb->cmd2         = (int16_t)input2[inIdx].cmd;
+  fb->speedR_meas  = (int16_t)rtY_Right.n_mot;
+  fb->speedL_meas  = (int16_t)rtY_Left.n_mot;
+#ifdef ENABLE_ODOMETRY
+  fb->wheelR_cnt   = (int16_t)odom_r;
+  fb->wheelL_cnt   = (int16_t)odom_l;
+#endif
+  fb->left_dc_curr = (int16_t)left_dc_curr;
+  fb->right_dc_curr= (int16_t)right_dc_curr;
+  fb->batVoltage   = (int16_t)batVoltageCalib;
+  fb->boardTemp    = (int16_t)board_temp_deg_c;
+  fb->cmdLed       = cmdLed;
+  fb->checksum     = (uint16_t)(fb->start ^ fb->cmd1 ^ fb->cmd2 ^ fb->speedR_meas ^ fb->speedL_meas
+#ifdef ENABLE_ODOMETRY
+                                ^ fb->wheelR_cnt ^ fb->wheelL_cnt
+#endif
+                                ^ fb->left_dc_curr ^ fb->right_dc_curr
+                                ^ fb->batVoltage ^ fb->boardTemp ^ fb->cmdLed);
+}
+
+typedef struct{
+  uint16_t  start;
+  uint8_t   reason;
+  uint8_t   checksum;
+} SerialPoweroff;
+
+/* Send one poweroff frame. Waits at most 5 ms for a running DMA transfer to
+ * finish (no new feedback frame is started during the shutdown), then sends. */
+static void sendPoweroffFrame(UART_HandleTypeDef *huart, SerialPoweroff *status) {
+  uint32_t start = HAL_GetTick();
+  while (huart->gState != HAL_UART_STATE_READY && (HAL_GetTick() - start) < 5) { }
+  if (huart->gState == HAL_UART_STATE_READY) {
+    HAL_UART_Transmit(huart, (uint8_t *)status, sizeof(*status), 20);
+  }
+}
+
+/* Send the poweroff reason to the ROS2 driver, best effort on each feedback UART. */
+void sendPoweroffStatus(uint8_t reason) {
+  SerialPoweroff status;
+  status.start    = (uint16_t)SERIAL_POWEROFF_FRAME;
+  status.reason   = reason;
+  status.checksum = (uint8_t)(status.start ^ (status.start >> 8) ^ status.reason);
+
+  #if defined(FEEDBACK_SERIAL_USART2)
+    sendPoweroffFrame(&huart2, &status);
+  #endif
+  #if defined(FEEDBACK_SERIAL_USART3)
+    sendPoweroffFrame(&huart3, &status);
+  #endif
+}
+#else
+void sendPoweroffStatus(uint8_t reason) {
+  (void)reason;
+}
 #endif
 #if defined(FEEDBACK_SERIAL_USART2)
 static uint8_t sideboard_leds_L;
@@ -150,14 +219,15 @@ static uint8_t sideboard_leds_R;
 
 #ifdef VARIANT_TRANSPOTTER
   uint8_t  nunchuk_connected;
-  extern float    setDistance;  
+  extern uint16_t setDistance;           // target distance in cm
 
   static uint8_t  checkRemote = 0;
   static uint16_t distance;
-  static float    steering;
+  static int32_t  steering;              // steering, scaled to [-1000, 1000]
   static int      distanceErr;  
   static int      lastDistance = 0;
   static uint16_t transpotter_counter = 0;
+  static uint32_t timeout_lcd_tick = 0;
 #endif
 
 static int16_t    speed;                // local variable for speed. -1000 to 1000
@@ -170,10 +240,25 @@ static int16_t    speed;                // local variable for speed. -1000 to 10
 #endif
 
 static uint32_t    buzzerTimer_prev = 0;
+#ifndef DISABLE_INACTIVITY_TIMEOUT
 static uint32_t    inactivity_timeout_counter;
+#endif
 static MultipleTap MultipleTapBrake;    // define multiple tap functionality for the Brake pedal
 
 static uint16_t rate = RATE; // Adjustable rate to support multiple drive modes on startup
+
+#ifdef VARIANT_TRANSPOTTER
+  #ifdef SUPPORT_LCD
+  /* Integer replacement for LCD_WriteFloat: avoids the soft-float library in the main loop */
+  static void LCD_WriteMeters(LCD_PCF8574_HandleTypeDef *lcd, uint32_t mm) {
+    LCD_WriteNumber(lcd, mm / 1000, 10);
+    LCD_WriteString(lcd, ".");
+    uint16_t frac = (uint16_t)((mm % 1000) / 10);      // 2 decimals
+    if (frac < 10) LCD_WriteString(lcd, "0");
+    LCD_WriteNumber(lcd, frac, 10);
+  }
+  #endif
+#endif
 
 #ifdef MULTI_MODE_DRIVE
   static uint8_t drive_mode;
@@ -203,6 +288,8 @@ int main(void) {
   HAL_NVIC_SetPriority(SysTick_IRQn, 0, 0);
 
   SystemClock_Config();
+
+  MX_IWDG_Init();             // Independent watchdog: reset the board if the firmware hangs
 
   HAL_Delay(STARTUP_DELAY_MS); // Wait to prevent spurious power-on when MCU is briefly back-powered (e.g. via UART). If the supply disappears, the MCU will simply lose power and not latch on.
 
@@ -253,8 +340,12 @@ int main(void) {
   #endif
 
   #ifndef DISABLE_BUTTON
-  // Loop until button is released
-  while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { HAL_Delay(10); }
+  // Loop until button is released (with timeout so a stuck button cannot block the startup)
+  int iButtonTimeout = 0;
+  while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN) && iButtonTimeout++ < 500) {
+    iwdgRefresh();
+    HAL_Delay(10);
+  }
   #endif
 
   #ifdef MULTI_MODE_DRIVE
@@ -266,6 +357,16 @@ int main(void) {
   #endif
 
   while(1) {
+    iwdgRefresh();                      // reload the watchdog in every pass of the main loop
+
+    // Process USART Rx data in the main loop (the IDLE ISR only flags it)
+    #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    if (usart2_rx_pending) { usart2_rx_pending = 0; usart2_rx_check(); }
+    #endif
+    #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    if (usart3_rx_pending) { usart3_rx_pending = 0; usart3_rx_check(); }
+    #endif
+
     if (buzzerTimer - buzzerTimer_prev > 16*DELAY_IN_MAIN_LOOP) {   // 1 ms = 16 ticks buzzerTimer
 
     readCommand();                        // Read Command: input1[inIdx].cmd, input2[inIdx].cmd
@@ -383,12 +484,17 @@ int main(void) {
 
     #ifdef VARIANT_TRANSPOTTER
       distance    = CLAMP(input1[inIdx].cmd - 180, 0, 4095);
-      steering    = (input2[inIdx].cmd - 2048) / 2048.0;
-      distanceErr = distance - (int)(setDistance * 1345);
+      steering    = ((int32_t)input2[inIdx].cmd - 2048) * 1000 / 2048;          // [-1000, 1000]
+      int32_t distanceTarget = (int32_t)setDistance * 1345 / 100;               // setDistance is in cm
+      distanceErr = (int)distance - distanceTarget;
 
       if (nunchuk_connected == 0) {
-        cmdL = cmdL * 0.8f + (CLAMP(distanceErr + (steering*((float)MAX(ABS(distanceErr), 50)) * ROT_P), -850, 850) * -0.2f);
-        cmdR = cmdR * 0.8f + (CLAMP(distanceErr - (steering*((float)MAX(ABS(distanceErr), 50)) * ROT_P), -850, 850) * -0.2f);
+        /* Integer version of: cmd = cmd * 0.8 + CLAMP(err +/- steer*|err|*ROT_P) * -0.2 */
+        int32_t rotTerm = ((steering * MAX(ABS(distanceErr), 50)) / 1000) * ((int32_t)(ROT_P * 10)) / 10;
+        int32_t clampL  = CLAMP((int32_t)distanceErr + rotTerm, -850, 850);
+        int32_t clampR  = CLAMP((int32_t)distanceErr - rotTerm, -850, 850);
+        cmdL = (int16_t)((cmdL * 4 - clampL) / 5);
+        cmdR = (int16_t)((cmdR * 4 - clampR) / 5);
         if (distanceErr > 0) {
           enable = 1;
         }
@@ -422,16 +528,19 @@ int main(void) {
         pwml = 0;
         pwmr = 0;
         enable = 0;
-        #ifdef SUPPORT_LCD
-          LCD_SetLocation(&lcd,  0, 0); LCD_WriteString(&lcd, "Len:");
-          LCD_SetLocation(&lcd,  8, 0); LCD_WriteString(&lcd, "m(");
-          LCD_SetLocation(&lcd, 14, 0); LCD_WriteString(&lcd, "m)");
-        #endif
-        HAL_Delay(1000);
         nunchuk_connected = 0;
+        /* Update the LCD at most once per second, without blocking the main loop */
+        if (HAL_GetTick() - timeout_lcd_tick >= 1000) {
+          timeout_lcd_tick = HAL_GetTick();
+          #ifdef SUPPORT_LCD
+            LCD_SetLocation(&lcd,  0, 0); LCD_WriteString(&lcd, "Len:");
+            LCD_SetLocation(&lcd,  8, 0); LCD_WriteString(&lcd, "m(");
+            LCD_SetLocation(&lcd, 14, 0); LCD_WriteString(&lcd, "m)");
+          #endif
+        }
       }
 
-      if ((distance / 1345.0) - setDistance > 0.5 && (lastDistance / 1345.0) - setDistance > 0.5) { // Error, robot too far away!
+      if ((int32_t)distance - distanceTarget > 672 && (int32_t)lastDistance - distanceTarget > 672) { // Error, robot too far away! (0.5 m)
         enable = 0;
         beepLong(5);
         #ifdef SUPPORT_LCD
@@ -440,7 +549,7 @@ int main(void) {
           LCD_SetLocation(&lcd, 0, 0); LCD_WriteString(&lcd, "Emergency Off!");
           LCD_SetLocation(&lcd, 0, 1); LCD_WriteString(&lcd, "Keeper too fast.");
         #endif
-        poweroff();
+        poweroff(POWEROFF_REASON_ERROR);
       }
 
       #ifdef SUPPORT_NUNCHUK
@@ -465,10 +574,10 @@ int main(void) {
 
           } else {
             if (nunchuk_connected == 0) {
-              LCD_SetLocation(&lcd,  4, 0); LCD_WriteFloat(&lcd,distance/1345.0,2);
-              LCD_SetLocation(&lcd, 10, 0); LCD_WriteFloat(&lcd,setDistance,2);
+              LCD_SetLocation(&lcd,  4, 0); LCD_WriteMeters(&lcd, (uint32_t)distance * 1000 / 1345);
+              LCD_SetLocation(&lcd, 10, 0); LCD_WriteMeters(&lcd, (uint32_t)setDistance * 10);
             }
-            LCD_SetLocation(&lcd,  4, 1); LCD_WriteFloat(&lcd,batVoltage, 1);
+            LCD_SetLocation(&lcd,  4, 1); LCD_WriteNumber(&lcd, (unsigned long)batVoltage, 10); LCD_WriteString(&lcd, ".0");
             // LCD_SetLocation(&lcd, 11, 1); LCD_WriteFloat(&lcd,MAX(ABS(currentR), ABS(currentL)),2);
           }
         }
@@ -526,44 +635,18 @@ int main(void) {
     // ####### FEEDBACK SERIAL OUT #######
     #if defined(FEEDBACK_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART3)
       if (main_loop_counter % 2 == 0) {    // Send data periodically every 10 ms
-        Feedback.start	        = (uint16_t)SERIAL_START_FRAME;
-        Feedback.cmd1           = (int16_t)input1[inIdx].cmd;
-        Feedback.cmd2           = (int16_t)input2[inIdx].cmd;
-        Feedback.speedR_meas	  = (int16_t)rtY_Right.n_mot;
-        Feedback.speedL_meas	  = (int16_t)rtY_Left.n_mot;
-#ifdef ENABLE_ODOMETRY
-        Feedback.wheelR_cnt     = (int16_t)odom_r;
-        Feedback.wheelL_cnt     = (int16_t)odom_l;
-#endif
-        Feedback.left_dc_curr   = (int16_t)left_dc_curr;
-        Feedback.right_dc_curr  = (int16_t)right_dc_curr;
-        Feedback.batVoltage	    = (int16_t)batVoltageCalib;
-        Feedback.boardTemp	    = (int16_t)board_temp_deg_c;
-
         #if defined(FEEDBACK_SERIAL_USART2)
-          if(__HAL_DMA_GET_COUNTER(huart2.hdmatx) == 0) {
-            Feedback.cmdLed     = (uint16_t)sideboard_leds_L;
-            Feedback.checksum   = (uint16_t)(Feedback.start ^ Feedback.cmd1 ^ Feedback.cmd2 ^ Feedback.speedR_meas ^ Feedback.speedL_meas
-#ifdef ENABLE_ODOMETRY
-                                           ^ Feedback.wheelR_cnt ^ Feedback.wheelL_cnt
-#endif
-                                           ^ Feedback.left_dc_curr ^ Feedback.right_dc_curr
-                                           ^ Feedback.batVoltage ^ Feedback.boardTemp ^ Feedback.cmdLed);
-
-            HAL_UART_Transmit_DMA(&huart2, (uint8_t *)&Feedback, sizeof(Feedback));
+          /* Check the UART state (not the DMA counter): the buffer can only be
+           * modified again once the previous DMA transfer is finished. */
+          if (huart2.gState == HAL_UART_STATE_READY) {
+            feedbackPrepare(&Feedback_L, (uint16_t)sideboard_leds_L);
+            HAL_UART_Transmit_DMA(&huart2, (uint8_t *)&Feedback_L, sizeof(Feedback_L));
           }
         #endif
         #if defined(FEEDBACK_SERIAL_USART3)
-          if(__HAL_DMA_GET_COUNTER(huart3.hdmatx) == 0) {
-            Feedback.cmdLed     = (uint16_t)sideboard_leds_R;
-            Feedback.checksum   = (uint16_t)(Feedback.start ^ Feedback.cmd1 ^ Feedback.cmd2 ^ Feedback.speedR_meas ^ Feedback.speedL_meas
-#ifdef ENABLE_ODOMETRY
-                                           ^ Feedback.wheelR_cnt ^ Feedback.wheelL_cnt
-#endif
-                                           ^ Feedback.left_dc_curr ^ Feedback.right_dc_curr
-                                           ^ Feedback.batVoltage ^ Feedback.boardTemp ^ Feedback.cmdLed);
-
-            HAL_UART_Transmit_DMA(&huart3, (uint8_t *)&Feedback, sizeof(Feedback));
+          if (huart3.gState == HAL_UART_STATE_READY) {
+            feedbackPrepare(&Feedback_R, (uint16_t)sideboard_leds_R);
+            HAL_UART_Transmit_DMA(&huart3, (uint8_t *)&Feedback_R, sizeof(Feedback_R));
           }
         #endif
       }
@@ -577,12 +660,12 @@ int main(void) {
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Powering off, temperature is too high\r\n");
       #endif
-      poweroff();
+      poweroff(POWEROFF_REASON_TEMPERATURE);
     } else if ( BAT_DEAD_ENABLE && batVoltage < BAT_DEAD && speedAvgAbs < 20){
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Powering off, battery voltage is too low\r\n");
       #endif
-      poweroff();
+      poweroff(POWEROFF_REASON_BATTERY);
     } else if (rtY_Left.z_errCode || rtY_Right.z_errCode) {                                           // 1 beep (low pitch): Motor error, disable motors
       enable = 0;
       beepCount(1, 24, 1);
@@ -607,6 +690,7 @@ int main(void) {
     }
 
 
+    #ifndef DISABLE_INACTIVITY_TIMEOUT
     inactivity_timeout_counter++;
 
     // ####### INACTIVITY TIMEOUT #######
@@ -625,8 +709,9 @@ int main(void) {
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Powering off, wheels were inactive for too long\r\n");
       #endif
-      poweroff();
+      poweroff(POWEROFF_REASON_INACTIVITY);
     }
+    #endif
 
 
     // HAL_GPIO_TogglePin(LED_PORT, LED_PIN);                 // This is to measure the main() loop duration with an oscilloscope connected to LED_PIN
@@ -638,6 +723,23 @@ int main(void) {
   }
 }
 
+
+// ===========================================================
+/** Independent watchdog configuration
+ * Timeout ~26 s (LSI 40 kHz / 256, reload 4095). It is refreshed in the main
+ * loop and during the long blocking operations (calibration, poweroff, ...).
+ */
+void iwdgRefresh(void) {
+  HAL_IWDG_Refresh(&hiwdg);
+}
+
+static void MX_IWDG_Init(void) {
+  __HAL_DBGMCU_FREEZE_IWDG();                  // stop counting when the core is halted by the debugger
+  hiwdg.Instance       = IWDG;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_256;
+  hiwdg.Init.Reload    = 4095;
+  HAL_IWDG_Init(&hiwdg);
+}
 
 // ===========================================================
 /** System Clock Configuration

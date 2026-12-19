@@ -12,8 +12,8 @@ TIM_HandleTypeDef TimHandle;
 TIM_HandleTypeDef TimHandle2;
 uint8_t  ppm_count = 0;
 uint8_t  pwm_count = 0;
-uint32_t timeoutCntGen = TIMEOUT;
-uint8_t  timeoutFlgGen = 0;
+volatile uint32_t timeoutCntGen = TIMEOUT;
+volatile uint8_t  timeoutFlgGen = 0;
 uint8_t  nunchuk_data[6] = {0};
 
 uint8_t i2cBuffer[2];
@@ -24,9 +24,11 @@ extern DMA_HandleTypeDef hdma_i2c2_rx;
 extern DMA_HandleTypeDef hdma_i2c2_tx;
 
 #if defined(CONTROL_PPM_LEFT) || defined(CONTROL_PPM_RIGHT)
-uint16_t ppm_captured_value[PPM_NUM_CHANNELS + 1] = {500, 500};
-uint16_t ppm_captured_value_buffer[PPM_NUM_CHANNELS+1] = {500, 500};
-uint32_t ppm_timeout = 0;
+volatile uint16_t ppm_captured_value[PPM_NUM_CHANNELS + 1] = {500, 500};
+static   uint16_t ppm_captured_value_buffer[PPM_NUM_CHANNELS+1] = {500, 500};
+static volatile uint32_t ppm_seq = 0;      // seqlock: odd while the ISR publishes a new frame
+volatile uint32_t ppm_timeout = 0;
+volatile uint8_t  ppm_lost = 0;            // set by SysTick, consumed by the main loop
 
 bool ppm_valid = true;
 
@@ -40,7 +42,13 @@ void PPM_ISR_Callback(void) {
       ppm_timeout = 0;
       timeoutCntGen = 0;
       timeoutFlgGen = 0;
-      memcpy(ppm_captured_value, ppm_captured_value_buffer, sizeof(ppm_captured_value));
+      /* Publish the new frame atomically (seqlock): the main loop never reads
+       * a half-updated frame and SysTick never writes this array. */
+      ppm_seq++;                           // odd: update in progress
+      for (uint8_t i = 0; i <= PPM_NUM_CHANNELS; i++) {
+        ppm_captured_value[i] = ppm_captured_value_buffer[i];
+      }
+      ppm_seq++;                           // even: frame published
     }
     ppm_valid = true;
     ppm_count = 0;
@@ -57,11 +65,23 @@ void PPM_SysTick_Callback(void) {
   ppm_timeout++;
   // Stop after 500 ms without PPM signal
   if(ppm_timeout > 500) {
-    int i;
-    for(i = 0; i < PPM_NUM_CHANNELS; i++) {
-      ppm_captured_value[i] = 500;
-    }
     ppm_timeout = 0;
+    ppm_lost    = 1;                       // do not touch the captured values from here (race with EXTI)
+  }
+}
+
+// Get a consistent snapshot of the captured PPM values (called from the main loop)
+void PPM_GetSnapshot(uint16_t *snapshot) {
+  uint32_t seq1, seq2;
+  do {
+    seq1 = ppm_seq;
+    for (uint8_t i = 0; i <= PPM_NUM_CHANNELS; i++) snapshot[i] = ppm_captured_value[i];
+    seq2 = ppm_seq;
+  } while ((seq1 & 1) || (seq1 != seq2));
+
+  if (ppm_lost) {                          // No valid signal for more than 500 ms -> neutral values
+    ppm_lost = 0;
+    for (uint8_t i = 0; i <= PPM_NUM_CHANNELS; i++) snapshot[i] = 500;
   }
 }
 
@@ -108,12 +128,12 @@ void PPM_Init(void) {
   * TIM2       RST  SAVE RC_CH1 RC_CH1
  */
 
-uint16_t pwm_captured_ch1_value = 500;
-uint16_t pwm_captured_ch2_value = 500;
-uint16_t pwm_CNT_prev_ch1 = 0;
-uint16_t pwm_CNT_prev_ch2 = 0;
-uint32_t pwm_timeout_ch1 = 0;
-uint32_t pwm_timeout_ch2 = 0;
+volatile uint16_t pwm_captured_ch1_value = 500;
+volatile uint16_t pwm_captured_ch2_value = 500;
+static uint16_t pwm_CNT_prev_ch1 = 0;
+static uint16_t pwm_CNT_prev_ch2 = 0;
+volatile uint32_t pwm_timeout_ch1 = 0;
+volatile uint32_t pwm_timeout_ch2 = 0;
 
 void PWM_ISR_CH1_Callback(void) {
   // Dummy loop with 16 bit count wrap around
@@ -218,14 +238,14 @@ void PWM_Init(void) {
 #endif
 
 uint8_t Nunchuk_tx(uint8_t i2cBuffer[], uint8_t i2cBufferLength) {
-  if(HAL_I2C_Master_Transmit(&hi2c2,NUNCHUK_I2C_ADDRESS,(uint8_t*)i2cBuffer, i2cBufferLength, 100) == HAL_OK) {
+  if(HAL_I2C_Master_Transmit(&hi2c2,NUNCHUK_I2C_ADDRESS,(uint8_t*)i2cBuffer, i2cBufferLength, 5) == HAL_OK) {
     return true;
   }
   return false;
 }
 
 uint8_t Nunchuk_rx(uint8_t i2cBuffer[], uint8_t i2cBufferLength) {
-  if(HAL_I2C_Master_Receive(&hi2c2,NUNCHUK_I2C_ADDRESS,(uint8_t*)i2cBuffer, i2cBufferLength, 100) == HAL_OK) {
+  if(HAL_I2C_Master_Receive(&hi2c2,NUNCHUK_I2C_ADDRESS,(uint8_t*)i2cBuffer, i2cBufferLength, 5) == HAL_OK) {
     return true;
   }
   return false;
@@ -266,7 +286,9 @@ uint8_t Nunchuk_Connect() {
 }
 
 nunchuk_state Nunchuk_Read(void) {
-  static uint8_t delay_counter = 0;
+  static uint8_t  delay_counter = 0;
+  static uint8_t  readStep = 0;
+  static uint32_t readTick = 0;
   uint16_t checksum = 0;
   uint8_t success = true;
   uint8_t i = 0;
@@ -291,30 +313,42 @@ nunchuk_state Nunchuk_Read(void) {
       break;
 
     case NUNCHUK_CONNECTED:
-      /* Send read address of 0x00 to the Nunchuk */
-      i2cBuffer[0] = 0x00;
-      if(!Nunchuk_tx(i2cBuffer, 1)) {
-        success = false;
-      }
-      HAL_Delay(3);
-
-      /* Clear the receive data buffer */
-      for(i = 0; i<6; i++) {
-        nunchuk_data[i] = 0;
-      }
-
-      /* Read back 6 bytes from the Nunchuk */
-      if(!Nunchuk_rx(nunchuk_data, 6)) {
-        success = false;
-      }
-      HAL_Delay(3);
-
-      /* Checksum the receive buffer to ensure it is not in an error condition, i.e. all 0x00 or 0xFF */
-      for(i = 0; i<6; i++) {
-        checksum += nunchuk_data[i];
-      }
-      if(checksum == 0 || checksum == 0x5FA) {
-        success = false;
+      /* Non-blocking read sequence: request, wait ~3 ms, read 6 bytes, wait ~3 ms, validate */
+      switch (readStep) {
+        case 0:
+          /* Send read address of 0x00 to the Nunchuk */
+          i2cBuffer[0] = 0x00;
+          if(!Nunchuk_tx(i2cBuffer, 1)) {
+            success = false;
+          }
+          readStep = 1;
+          readTick = HAL_GetTick();
+          break;
+        case 1:
+          if (HAL_GetTick() - readTick >= 3) {
+            /* Clear the receive data buffer and read back 6 bytes from the Nunchuk */
+            for(i = 0; i<6; i++) {
+              nunchuk_data[i] = 0;
+            }
+            if(!Nunchuk_rx(nunchuk_data, 6)) {
+              success = false;
+            }
+            readStep = 2;
+            readTick = HAL_GetTick();
+          }
+          break;
+        default:
+          if (HAL_GetTick() - readTick >= 3) {
+            readStep = 0;
+            /* Checksum the receive buffer to ensure it is not in an error condition, i.e. all 0x00 or 0xFF */
+            for(i = 0; i<6; i++) {
+              checksum += nunchuk_data[i];
+            }
+            if(checksum == 0 || checksum == 0x5FA) {
+              success = false;
+            }
+          }
+          break;
       }
 
       /* Comms failure or timeout counter reached timeout limit */
@@ -329,6 +363,7 @@ nunchuk_state Nunchuk_Read(void) {
         nunchuk_data[1] = 128;
         timeoutFlgGen = 1;
         nunchukState = NUNCHUK_RECONNECTING;
+        readStep = 0;
       }
       break;
   }

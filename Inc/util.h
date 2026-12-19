@@ -74,6 +74,7 @@ void Input_Init(void);
 void UART_DisableRxErrors(UART_HandleTypeDef *huart);
 
 // General Functions
+void iwdgRefresh(void);
 void poweronMelody(void);
 void beepCount(uint8_t cnt, uint8_t freq, uint8_t pattern);
 void beepLong(uint8_t freq);
@@ -92,6 +93,12 @@ void calcInputCmd(InputStruct *in, int16_t out_min, int16_t out_max);
 void readInputRaw(void);
 void handleTimeout(void);
 void readCommand(void);
+#if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+extern volatile uint8_t usart2_rx_pending;
+#endif
+#if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+extern volatile uint8_t usart3_rx_pending;
+#endif
 void usart2_rx_check(void);
 void usart3_rx_check(void);
 #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
@@ -110,8 +117,9 @@ void sideboardSensors(uint8_t sensors);
 
 // Poweroff Functions
 void saveConfig(void);
-void poweroff(void);
+void poweroff(uint8_t reason);
 void poweroffPressCheck(void);
+void sendPoweroffStatus(uint8_t reason);
 
 // Filtering Functions
 void filtLowPass32(int32_t u, uint16_t coef, int32_t *y);

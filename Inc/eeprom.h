@@ -175,23 +175,24 @@
 #define ADDR_FLASH_PAGE_127   ((uint32_t)0x0801FC00) /* Base @ of Page 127, 1 Kbytes */
 
 /* Define the size of the sectors to be used */
-#define PAGE_SIZE               (uint32_t)FLASH_PAGE_SIZE  /* Page size */
+#define PAGE_SIZE               (uint32_t)FLASH_PAGE_SIZE  /* Page size (2 KB on STM32F103xE) */
 
 /* EEPROM start address in Flash */
-#define EEPROM_START_ADDRESS  ((uint32_t)ADDR_FLASH_PAGE_64) /* EEPROM emulation start address */
+#define EEPROM_START_ADDRESS  ((uint32_t)0x08010000) /* EEPROM emulation start address (1st 2 KB flash page after the firmware) */
 
 /* Pages 0 and 1 base and end addresses */
 #define PAGE0_BASE_ADDRESS    ((uint32_t)(EEPROM_START_ADDRESS + 0x0000))
-#define PAGE0_END_ADDRESS     ((uint32_t)(EEPROM_START_ADDRESS + (PAGE_SIZE - 1)))
-#define PAGE0_ID               ADDR_FLASH_PAGE_64
+#define PAGE0_END_ADDRESS     ((uint32_t)(PAGE0_BASE_ADDRESS + (PAGE_SIZE - 1)))
+#define PAGE0_ID               PAGE0_BASE_ADDRESS
 
 #define PAGE1_BASE_ADDRESS    ((uint32_t)(EEPROM_START_ADDRESS + 0x10000))
-#define PAGE1_END_ADDRESS     ((uint32_t)(EEPROM_START_ADDRESS + 0x10000 + PAGE_SIZE - 1))
-#define PAGE1_ID               ADDR_FLASH_PAGE_96
+#define PAGE1_END_ADDRESS     ((uint32_t)(PAGE1_BASE_ADDRESS + (PAGE_SIZE - 1)))
+#define PAGE1_ID               PAGE1_BASE_ADDRESS
 
-/* Used Flash pages for EEPROM emulation */
+/* Used Flash pages for EEPROM emulation:
+ * page index (not address!) as used by the EEPROM emulation (index * PAGE_SIZE) */
 #define PAGE0                 ((uint16_t)0x0000)
-#define PAGE1                 ((uint16_t)0x0040)
+#define PAGE1                 ((uint16_t)((PAGE1_BASE_ADDRESS - EEPROM_START_ADDRESS) / PAGE_SIZE))
 
 /* No valid page define */
 #define NO_VALID_PAGE         ((uint16_t)0x00AB)

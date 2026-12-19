@@ -112,9 +112,9 @@ LCD_PCF8574_HandleTypeDef lcd;
 #endif
 
 #ifdef VARIANT_TRANSPOTTER
-float    setDistance;
+uint16_t setDistance;                              // target distance in cm
 uint16_t VirtAddVarTab[NB_OF_VAR] = {1337};       // Virtual address defined by the user: 0xFFFF value is prohibited
-static   uint16_t saveValue       = 0;
+static   uint16_t saveValue       = 0;             // stored in mm
 static   uint8_t  saveValue_valid = 0;
 #elif !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
 uint16_t VirtAddVarTab[NB_OF_VAR] = {1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009,
@@ -143,6 +143,7 @@ static uint16_t timeoutCntADC = ADC_PROTECT_TIMEOUT;  // Timeout counter for ADC
 #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
 static uint8_t  rx_buffer_L[SERIAL_BUFFER_SIZE];      // USART Rx DMA circular buffer
 static uint32_t rx_buffer_L_len = ARRAY_LEN(rx_buffer_L);
+volatile uint8_t usart2_rx_pending = 0;               // set by the USART2 IDLE ISR, processed in the main loop
 #endif
 #if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
 static uint16_t timeoutCntSerial_L = SERIAL_TIMEOUT;  // Timeout counter for Rx Serial command
@@ -157,6 +158,7 @@ static uint32_t Sideboard_L_len = sizeof(Sideboard_L);
 #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
 static uint8_t  rx_buffer_R[SERIAL_BUFFER_SIZE];      // USART Rx DMA circular buffer
 static uint32_t rx_buffer_R_len = ARRAY_LEN(rx_buffer_R);
+volatile uint8_t usart3_rx_pending = 0;               // set by the USART3 IDLE ISR, processed in the main loop
 #endif
 #if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
 static uint16_t timeoutCntSerial_R = SERIAL_TIMEOUT;  // Timeout counter for Rx Serial command
@@ -219,8 +221,13 @@ static uint8_t standstillAcv = 0;
   
   #ifdef __GNUC__
     int _write(int file, char *data, int len) {
-      int i;
-      for (i = 0; i < len; i++) { __io_putchar( *data++ );}
+      if (len <= 0) return len;
+      /* Send the whole string in one call instead of one blocking call per character */
+      #if defined(DEBUG_SERIAL_USART2)
+        HAL_UART_Transmit(&huart2, (uint8_t *)data, (uint16_t)len, 1000);
+      #elif defined(DEBUG_SERIAL_USART3)
+        HAL_UART_Transmit(&huart3, (uint8_t *)data, (uint16_t)len, 1000);
+      #endif
       return len;
     }
   #endif
@@ -273,6 +280,14 @@ void Input_Lim_Init(void) {     // Input Limitations - ! Do NOT touch !
   }
 }
 
+#if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
+  /* Read a 16 bit value from the EEPROM. Returns 1 only if the value was found */
+  static uint8_t eeReadValue(uint16_t virtAddr, uint16_t *value) {
+    *value = 0;
+    return (EE_ReadVariable(VirtAddVarTab[virtAddr], value) == 0);
+  }
+#endif
+
 void Input_Init(void) {
   #if defined(CONTROL_PPM_LEFT) || defined(CONTROL_PPM_RIGHT)
     PPM_Init();
@@ -298,31 +313,39 @@ void Input_Init(void) {
   #endif
 
   #if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
-    uint16_t writeCheck, readVal;
+    uint16_t writeCheck = 0, readVal = 0;
+    uint16_t eeStatus = NO_VALID_PAGE;
     HAL_FLASH_Unlock();
-    EE_Init();            /* EEPROM Init */
-    EE_ReadVariable(VirtAddVarTab[0], &writeCheck);
-    if (writeCheck == FLASH_WRITE_KEY) {
+    eeStatus = EE_Init();            /* EEPROM Init */
+    if (eeStatus == 0 && eeReadValue(0, &writeCheck) && writeCheck == FLASH_WRITE_KEY) {
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Using the configuration from EEprom\r\n");
       #endif
 
-      EE_ReadVariable(VirtAddVarTab[1] , &readVal); rtP_Left.i_max = rtP_Right.i_max = (int16_t)readVal;
-      EE_ReadVariable(VirtAddVarTab[2] , &readVal); rtP_Left.n_max = rtP_Right.n_max = (int16_t)readVal;
+      if (eeReadValue(1, &readVal)) { rtP_Left.i_max    = rtP_Right.i_max    = (int16_t)readVal; }
+      if (eeReadValue(2, &readVal)) { rtP_Left.n_max    = rtP_Right.n_max    = (int16_t)readVal; }
       for (uint8_t i=0; i<INPUTS_NR; i++) {
-        EE_ReadVariable(VirtAddVarTab[ 3+8*i] , &readVal); input1[i].typ = (uint8_t)readVal;
-        EE_ReadVariable(VirtAddVarTab[ 4+8*i] , &readVal); input1[i].min = (int16_t)readVal;
-        EE_ReadVariable(VirtAddVarTab[ 5+8*i] , &readVal); input1[i].mid = (int16_t)readVal;
-        EE_ReadVariable(VirtAddVarTab[ 6+8*i] , &readVal); input1[i].max = (int16_t)readVal;
-        EE_ReadVariable(VirtAddVarTab[ 7+8*i] , &readVal); input2[i].typ = (uint8_t)readVal;
-        EE_ReadVariable(VirtAddVarTab[ 8+8*i] , &readVal); input2[i].min = (int16_t)readVal;
-        EE_ReadVariable(VirtAddVarTab[ 9+8*i] , &readVal); input2[i].mid = (int16_t)readVal;
-        EE_ReadVariable(VirtAddVarTab[10+8*i] , &readVal); input2[i].max = (int16_t)readVal;
-      
+        uint16_t t1, in1min, in1mid, in1max, t2, in2min, in2mid, in2max;
+        uint8_t ok = eeReadValue( 3+8*i, &t1)     & eeReadValue( 4+8*i, &in1min) & eeReadValue( 5+8*i, &in1mid) & eeReadValue( 6+8*i, &in1max)
+                   & eeReadValue( 7+8*i, &t2)     & eeReadValue( 8+8*i, &in2min) & eeReadValue( 9+8*i, &in2mid) & eeReadValue(10+8*i, &in2max);
+        /* Accept the stored values only if they are plausible, keep config.h values otherwise */
+        if (ok && t1 <= 3 && t2 <= 3 &&
+            (int16_t)in1max > (int16_t)in1min && (int16_t)in2max > (int16_t)in2min) {
+          input1[i].typ = (uint8_t)t1;  input1[i].min = (int16_t)in1min;  input1[i].mid = (int16_t)in1mid;  input1[i].max = (int16_t)in1max;
+          input2[i].typ = (uint8_t)t2;  input2[i].min = (int16_t)in2min;  input2[i].mid = (int16_t)in2mid;  input2[i].max = (int16_t)in2max;
+        } else {
+          #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+            printf("Invalid EEprom input limits, using config.h values\r\n");
+          #endif
+        }
         printf("Limits Input1: TYP:%i MIN:%i MID:%i MAX:%i\r\nLimits Input2: TYP:%i MIN:%i MID:%i MAX:%i\r\n",
           input1[i].typ, input1[i].min, input1[i].mid, input1[i].max,
           input2[i].typ, input2[i].min, input2[i].mid, input2[i].max);
       }
+
+      /* Reject stored motor limits that would lead to division by zero */
+      if (rtP_Left.i_max <= 0) { rtP_Left.i_max = rtP_Right.i_max = (I_MOT_MAX * A2BIT_CONV) << 4; }
+      if (rtP_Left.n_max <= 0) { rtP_Left.n_max = rtP_Right.n_max = N_MOT_MAX << 4; }
     } else {
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Using the configuration from config.h\r\n");
@@ -350,14 +373,17 @@ void Input_Init(void) {
   #ifdef VARIANT_TRANSPOTTER
     enable = 1;
 
+    uint16_t saveValueRead = 0;
     HAL_FLASH_Unlock();
-    EE_Init();            /* EEPROM Init */
-    EE_ReadVariable(VirtAddVarTab[0], &saveValue);
+    uint16_t eeStatus = EE_Init();            /* EEPROM Init */
+    if (eeStatus == 0 && EE_ReadVariable(VirtAddVarTab[0], &saveValueRead) == 0) {
+      saveValue = saveValueRead;
+    }
     HAL_FLASH_Lock();
 
-    setDistance = saveValue / 1000.0;
-    if (setDistance < 0.2) {
-      setDistance = 1.0;
+    setDistance = saveValue / 10;   // saveValue is stored in mm, setDistance is handled in cm
+    if (setDistance < 20 || setDistance > 260) {
+      setDistance = 100;           // default 1.0 m
     }
   #endif
 
@@ -532,6 +558,7 @@ void adcCalibLim(void) {
 
   // Extract MIN, MAX and MID from ADC while the power button is not pressed
   while (!HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN) && input_cal_timeout++ < 4000) {   // 20 sec timeout
+    iwdgRefresh();                        // this loop can run up to 20 s
     readInputRaw();
     filtLowPass32(input1[inIdx].raw, FILTER, &input1_fixdt);
     filtLowPass32(input2[inIdx].raw, FILTER, &input2_fixdt);
@@ -633,15 +660,20 @@ void updateCurSpdLim(void) {
 
   // Wait for the power button press
   while (!HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN) && cur_spd_timeout++ < 2000) {  // 10 sec timeout
+    iwdgRefresh();                        // this loop can run up to 10 s
     readInputRaw();
     filtLowPass32(input1[inIdx].raw, FILTER, &input1_fixdt);
     filtLowPass32(input2[inIdx].raw, FILTER, &input2_fixdt);
     HAL_Delay(5);
   }
-  // Calculate scaling factors
-  cur_factor = CLAMP((input1_fixdt - (input1[inIdx].min << 16)) / (input1[inIdx].max - input1[inIdx].min), 6553, 65535);    // ADC1, MIN_cur(10%) = 1.5 A 
-  spd_factor = CLAMP((input2_fixdt - (input2[inIdx].min << 16)) / (input2[inIdx].max - input2[inIdx].min), 3276, 65535);    // ADC2, MIN_spd(5%)  = 50 rpm
-      
+  // Calculate scaling factors (guard against invalid / equal min-max values)
+  int32_t range1 = (int32_t)input1[inIdx].max - input1[inIdx].min;
+  int32_t range2 = (int32_t)input2[inIdx].max - input2[inIdx].min;
+  int32_t factor1 = (range1 > 0) ? ((input1_fixdt - ((int32_t)input1[inIdx].min << 16)) / range1) : 0;
+  int32_t factor2 = (range2 > 0) ? ((input2_fixdt - ((int32_t)input2[inIdx].min << 16)) / range2) : 0;
+  cur_factor = (uint16_t)CLAMP(factor1, 6553, 65535);    // ADC1, MIN_cur(10%) = 1.5 A
+  spd_factor = (uint16_t)CLAMP(factor2, 3276, 65535);    // ADC2, MIN_spd(5%)  = 50 rpm
+
   if (input1[inIdx].typ != 0){
     // Update current limit
     rtP_Left.i_max = rtP_Right.i_max  = (int16_t)((I_MOT_MAX * A2BIT_CONV * cur_factor) >> 12);    // fixdt(0,16,16) to fixdt(1,16,4)
@@ -899,20 +931,25 @@ void readInputRaw(void) {
     }
     #endif
 
+    #if defined(CONTROL_PPM_LEFT) || defined(CONTROL_PPM_RIGHT)
+    uint16_t ppm_snapshot[PPM_NUM_CHANNELS + 1];
+    PPM_GetSnapshot(ppm_snapshot);          // consistent copy of the ISR captured values
+    #endif
+
     #if defined(CONTROL_PPM_LEFT)
     if (inIdx == CONTROL_PPM_LEFT) {
-      input1[inIdx].raw = (ppm_captured_value[0] - 500) * 2;
-      input2[inIdx].raw = (ppm_captured_value[1] - 500) * 2;
+      input1[inIdx].raw = (ppm_snapshot[0] - 500) * 2;
+      input2[inIdx].raw = (ppm_snapshot[1] - 500) * 2;
     }
     #endif
     #if defined(CONTROL_PPM_RIGHT)
     if (inIdx == CONTROL_PPM_RIGHT) {
-      input1[inIdx].raw = (ppm_captured_value[0] - 500) * 2;
-      input2[inIdx].raw = (ppm_captured_value[1] - 500) * 2;
+      input1[inIdx].raw = (ppm_snapshot[0] - 500) * 2;
+      input2[inIdx].raw = (ppm_snapshot[1] - 500) * 2;
     }
     #endif
     #if (defined(CONTROL_PPM_LEFT) || defined(CONTROL_PPM_RIGHT)) && defined(SUPPORT_BUTTONS)
-      button1 = ppm_captured_value[5] > 500;
+      button1 = ppm_snapshot[5] > 500;
       button2 = 0;
     #endif
 
@@ -1174,7 +1211,7 @@ void usart3_rx_check(void)
       usart_process_debug(&rx_buffer_R[old_pos], pos - old_pos);        // Process data
     } else {                                                            // "Overflow" buffer mode
       usart_process_debug(&rx_buffer_R[old_pos], rx_buffer_R_len - old_pos);        // Process data
-      usart_process_debug(&rx_buffer_R[old_pos], pos);                           // Process data
+      usart_process_debug(&rx_buffer_R[0], pos);                                     // Process data
     }
   }
   #endif // DEBUG_SERIAL_USART3
@@ -1532,7 +1569,11 @@ void saveConfig() {
   #ifdef VARIANT_TRANSPOTTER
     if (saveValue_valid) {
       HAL_FLASH_Unlock();
-      EE_WriteVariable(VirtAddVarTab[0], saveValue);
+      if (EE_WriteVariable(VirtAddVarTab[0], saveValue) != HAL_OK) {
+        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+          printf("EEPROM write failed\r\n");
+        #endif
+      }
       HAL_FLASH_Lock();
     }
   #endif
@@ -1542,28 +1583,41 @@ void saveConfig() {
         printf("Saving configuration to EEprom\r\n");
       #endif
 
+      uint8_t eeOk = 1;
       HAL_FLASH_Unlock();
-      EE_WriteVariable(VirtAddVarTab[0] , (uint16_t)FLASH_WRITE_KEY);
-      EE_WriteVariable(VirtAddVarTab[1] , (uint16_t)rtP_Left.i_max);
-      EE_WriteVariable(VirtAddVarTab[2] , (uint16_t)rtP_Left.n_max);
+      eeOk &= (EE_WriteVariable(VirtAddVarTab[0] , (uint16_t)FLASH_WRITE_KEY) == HAL_OK);
+      eeOk &= (EE_WriteVariable(VirtAddVarTab[1] , (uint16_t)rtP_Left.i_max)   == HAL_OK);
+      eeOk &= (EE_WriteVariable(VirtAddVarTab[2] , (uint16_t)rtP_Left.n_max)   == HAL_OK);
       for (uint8_t i=0; i<INPUTS_NR; i++) {
-        EE_WriteVariable(VirtAddVarTab[ 3+8*i] , (uint16_t)input1[i].typ);
-        EE_WriteVariable(VirtAddVarTab[ 4+8*i] , (uint16_t)input1[i].min);
-        EE_WriteVariable(VirtAddVarTab[ 5+8*i] , (uint16_t)input1[i].mid);
-        EE_WriteVariable(VirtAddVarTab[ 6+8*i] , (uint16_t)input1[i].max);
-        EE_WriteVariable(VirtAddVarTab[ 7+8*i] , (uint16_t)input2[i].typ);
-        EE_WriteVariable(VirtAddVarTab[ 8+8*i] , (uint16_t)input2[i].min);
-        EE_WriteVariable(VirtAddVarTab[ 9+8*i] , (uint16_t)input2[i].mid);
-        EE_WriteVariable(VirtAddVarTab[10+8*i] , (uint16_t)input2[i].max);
+        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 3+8*i] , (uint16_t)input1[i].typ) == HAL_OK);
+        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 4+8*i] , (uint16_t)input1[i].min) == HAL_OK);
+        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 5+8*i] , (uint16_t)input1[i].mid) == HAL_OK);
+        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 6+8*i] , (uint16_t)input1[i].max) == HAL_OK);
+        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 7+8*i] , (uint16_t)input2[i].typ) == HAL_OK);
+        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 8+8*i] , (uint16_t)input2[i].min) == HAL_OK);
+        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 9+8*i] , (uint16_t)input2[i].mid) == HAL_OK);
+        eeOk &= (EE_WriteVariable(VirtAddVarTab[10+8*i] , (uint16_t)input2[i].max) == HAL_OK);
       }
       HAL_FLASH_Lock();
+      if (!eeOk) {
+        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+          printf("EEPROM write failed\r\n");
+        #endif
+      }
     }
   #endif 
 }
 
 
-void poweroff(void) {
+void poweroff(uint8_t reason) {
   enable = 0;
+  /* Force the power stage off immediately, do not wait for the next FOC interrupt */
+  LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
+  RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+  /* Save the configuration first: the melody and the status frame take time
+   * and the supply can be cut right after the power latch is released. */
+  saveConfig();
+  sendPoweroffStatus(reason);
   #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
   printf("-- Motors disabled --\r\n");
   #endif
@@ -1571,15 +1625,19 @@ void poweroff(void) {
   buzzerPattern = 0;
   for (int i = 0; i < 8; i++) {
     buzzerFreq = (uint8_t)i;
+    iwdgRefresh();
     HAL_Delay(100);
   }
-  saveConfig();
   #ifndef DISABLE_BUTTON
   HAL_GPIO_WritePin(OFF_PORT, OFF_PIN, GPIO_PIN_RESET);
   #else
   buzzerFreq = 0;   // no power latch to cut the supply: stop the buzzer before waiting
   #endif
-  while(1) {}
+  /* Terminal state: keep the watchdog alive, a reset would restart the board */
+  while(1) {
+    iwdgRefresh();
+    HAL_Delay(100);
+  }
 }
 
 
@@ -1589,6 +1647,7 @@ void poweroffPressCheck(void) {
     if(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
       uint16_t cnt_press = 0;
       while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
+        iwdgRefresh();
         HAL_Delay(10);
         if (cnt_press++ == 5 * 100) { beepShort(5); }
       }
@@ -1598,7 +1657,7 @@ void poweroffPressCheck(void) {
       if (cnt_press >= 5 * 100) {                         // Check if press is more than 5 sec
         HAL_Delay(1000);
         if (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {  // Double press: Adjust Max Current, Max Speed
-          while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { HAL_Delay(10); }
+          while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { iwdgRefresh(); HAL_Delay(10); }
           beepLong(8);
           updateCurSpdLim();
           beepShort(5);
@@ -1613,35 +1672,35 @@ void poweroffPressCheck(void) {
         #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
           printf("Powering off, button has been pressed\r\n");
         #endif
-      poweroff();
+      poweroff(POWEROFF_REASON_BUTTON);
       }
     }
   #elif defined(VARIANT_TRANSPOTTER)
     if(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
       enable = 0;
-      while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { HAL_Delay(10); }
+      while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { iwdgRefresh(); HAL_Delay(10); }
       beepShort(5);
       HAL_Delay(300);
       if (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
-        while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { HAL_Delay(10); }
+        while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { iwdgRefresh(); HAL_Delay(10); }
         beepLong(5);
         HAL_Delay(350);
-        poweroff();
+        poweroff(POWEROFF_REASON_BUTTON);
       } else {
-        setDistance += 0.25;
-        if (setDistance > 2.6) {
-          setDistance = 0.5;
+        setDistance += 25;                    // 0.25 m step
+        if (setDistance > 260) {
+          setDistance = 50;
         }
-        beepShort(setDistance / 0.25);
-        saveValue = setDistance * 1000;
+        beepShort(setDistance / 25);
+        saveValue = setDistance * 10;         // store in mm
         saveValue_valid = 1;
       }
     }
   #else
     if (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
       enable = 0;                                             // disable motors
-      while (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {}    // wait until button is released
-      poweroff();                                             // release power-latch
+      while (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { iwdgRefresh(); }  // wait until button is released
+      poweroff(POWEROFF_REASON_BUTTON);                                             // release power-latch
     }
   #endif
   #endif  // DISABLE_BUTTON

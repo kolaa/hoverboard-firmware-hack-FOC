@@ -64,6 +64,9 @@ uint8_t buzzerCount         = 0;
 volatile uint32_t buzzerTimer = 0;
 static uint8_t  buzzerPrev  = 0;
 static uint8_t  buzzerIdx   = 0;
+static uint16_t buzzerToneCnt    = 0;   // replaces the modulo operations in the ISR
+static uint32_t buzzerPatternCnt = 0;
+static uint16_t batFiltCnt       = 0;
 
 uint8_t        enable       = 0;        // initially motors are disabled for SAFETY
 static uint8_t enableFin    = 0;
@@ -118,7 +121,8 @@ void DMA1_Channel1_IRQHandler(void) {
     return;
   }
 
-  if (buzzerTimer % 1000 == 0) {  // Filter battery voltage at a slower sampling rate
+  if (++batFiltCnt >= 1000) {  // Filter battery voltage at a slower sampling rate
+    batFiltCnt = 0;
     filtLowPass32(adc_buffer.batt1, BAT_FILT_COEF, &batVoltageFixdt);
     batVoltage = (int16_t)(batVoltageFixdt >> 16);  // convert fixed-point to integer
   }
@@ -133,15 +137,18 @@ void DMA1_Channel1_IRQHandler(void) {
   curR_phaC = (int16_t)(offsetrrC - adc_buffer.rrC);
   curR_DC   = (int16_t)(offsetdcr - adc_buffer.dcr);
 
+  /* Make sure to stop BOTH motors in case of an error */
+  enableFin = enable && !rtY_Left.z_errCode && !rtY_Right.z_errCode;
+
   // Disable PWM when current limit is reached (current chopping)
   // This is the Level 2 of current protection. The Level 1 should kick in first given by I_MOT_MAX
-  if(ABS(curL_DC) > curDC_max || enable == 0) {
+  if(ABS(curL_DC) > curDC_max || !enableFin) {
     LEFT_TIM->BDTR &= ~TIM_BDTR_MOE;
   } else {
     LEFT_TIM->BDTR |= TIM_BDTR_MOE;
   }
 
-  if(ABS(curR_DC)  > curDC_max || enable == 0) {
+  if(ABS(curR_DC)  > curDC_max || !enableFin) {
     RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
   } else {
     RIGHT_TIM->BDTR |= TIM_BDTR_MOE;
@@ -150,15 +157,23 @@ void DMA1_Channel1_IRQHandler(void) {
   // Create square wave for buzzer and more
   buzzerTimer++;
 #ifdef BUZZER_ENABLED
-  if (buzzerFreq != 0 && (buzzerTimer / 5000) % (buzzerPattern + 1) == 0) {
+  /* All timing is done with counters instead of % and / in the ISR */
+  uint32_t buzzerPatternPeriod = 5000UL * ((uint32_t)buzzerPattern + 1);
+  if (++buzzerPatternCnt >= buzzerPatternPeriod) {
+    buzzerPatternCnt = 0;
+  }
+  if (buzzerFreq != 0 && buzzerPatternCnt < 5000) {
     if (buzzerPrev == 0) {
       buzzerPrev = 1;
       if (++buzzerIdx > (buzzerCount + 2)) {    // pause 2 periods
         buzzerIdx = 1;
       }
     }
-    if (buzzerTimer % buzzerFreq == 0 && (buzzerIdx <= buzzerCount || buzzerCount == 0)) {
-      HAL_GPIO_TogglePin(BUZZER_PORT, BUZZER_PIN);
+    if (++buzzerToneCnt >= buzzerFreq) {
+      buzzerToneCnt = 0;
+      if (buzzerIdx <= buzzerCount || buzzerCount == 0) {
+        HAL_GPIO_TogglePin(BUZZER_PORT, BUZZER_PIN);
+      }
     }
   } else if (buzzerPrev) {
       HAL_GPIO_WritePin(BUZZER_PORT, BUZZER_PIN, GPIO_PIN_RESET);
@@ -185,9 +200,6 @@ void DMA1_Channel1_IRQHandler(void) {
   }
   OverrunFlag = true;
 
-  /* Make sure to stop BOTH motors in case of an error */
-  enableFin = enable && !rtY_Left.z_errCode && !rtY_Right.z_errCode;
- 
   // ========================= LEFT MOTOR ============================ 
     // Get hall sensors values
     uint8_t hall_ul = !(LEFT_HALL_U_PORT->IDR & LEFT_HALL_U_PIN);

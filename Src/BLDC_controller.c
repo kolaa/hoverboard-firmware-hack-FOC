@@ -2257,8 +2257,12 @@ void BLDC_controller_step(RT_MODEL *const rtM)
        *  Product: '<S80>/Divide4'
        */
       rtb_Gain3 = rtDW->Divide3 << 16;
-      rtb_Gain3 = (rtb_Gain3 == MIN_int32_T) && (rtDW->i_max == -1) ?
-        MAX_int32_T : rtb_Gain3 / rtDW->i_max;
+      if (rtDW->i_max == 0) {
+        rtb_Gain3 = 0;
+      } else {
+        rtb_Gain3 = (rtb_Gain3 == MIN_int32_T) && (rtDW->i_max == -1) ?
+          MAX_int32_T : rtb_Gain3 / rtDW->i_max;
+      }
       if (rtb_Gain3 < 0) {
         rtb_Gain3 = 0;
       } else {

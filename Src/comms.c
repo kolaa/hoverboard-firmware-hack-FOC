@@ -146,7 +146,7 @@ const parameter_entry params[] = {
 };
 
 
-const char *errors[9] = {
+const char *errors[10] = {
   "Command not found", // Err1
   "Parameter not found", // Err2
   "This command cannot be used with a Variable", // Err3
@@ -155,7 +155,7 @@ const char *errors[9] = {
   "Start of line expected", // Err6
   "End of line expected", // Err7
   "Parameter expected", // Err8
-  "Uncaught error" // Err9
+  "Uncaught error", // Err9
   "Watch list is full" // Err10
 };
 
@@ -280,7 +280,7 @@ int8_t watchParamVal(uint8_t index){
     if (found) watchParamList[i] = (i < MAX_PARAM_WATCH-1)?watchParamList[i+1]:-1;
   }
   if (!found){
-    if (watchParamList[i] == -1){
+    if (i < MAX_PARAM_WATCH && watchParamList[i] == -1){
       watchParamList[i] = index;
       return 1;
     }
@@ -374,15 +374,20 @@ int8_t incrParamVal(uint8_t index) {
 
 // Get internal Parameter value and save it to EEprom for all paraemeter with an address assigned 
 int8_t saveAllParamVal() {
+  uint8_t eeOk = 1;
   HAL_FLASH_Unlock();
-  EE_WriteVariable(VirtAddVarTab[0] , (uint16_t)FLASH_WRITE_KEY);
+  eeOk &= (EE_WriteVariable(VirtAddVarTab[0] , (uint16_t)FLASH_WRITE_KEY) == HAL_OK);
   for(int i=0;i<PARAM_SIZE(params);i++){ 
     // Only Parameters with eeprom address can be saved
     if (params[i].addr){
-      EE_WriteVariable(VirtAddVarTab[params[i].addr] , (uint16_t)getParamValInt(i));    
+      eeOk &= (EE_WriteVariable(VirtAddVarTab[params[i].addr] , (uint16_t)getParamValInt(i)) == HAL_OK);
     }
   }
   HAL_FLASH_Lock();
+  if (!eeOk) {
+    printf("! EEPROM write failed\r\n");
+    return 0;
+  }
   return 1;
 }
 
@@ -417,15 +422,16 @@ int32_t getParamInitExt(uint8_t index) {
 int16_t getParamInitInt(uint8_t index){
   if (params[index].addr){
     // if EEPROM address is specified, init from EEPROM address
-    uint16_t writeCheck, readVal;
+    uint16_t writeCheck = 0, readVal = 0;
+    uint8_t writeCheckFound, readValFound;
     
     HAL_FLASH_Unlock();
-    EE_ReadVariable(VirtAddVarTab[0], &writeCheck);
-    EE_ReadVariable(VirtAddVarTab[params[index].addr] , &readVal);
+    writeCheckFound = (EE_ReadVariable(VirtAddVarTab[0], &writeCheck) == 0);
+    readValFound     = (EE_ReadVariable(VirtAddVarTab[params[index].addr] , &readVal) == 0);
     HAL_FLASH_Lock();
     
     // EEPROM was written, use stored value
-    if (writeCheck == FLASH_WRITE_KEY){
+    if (writeCheckFound && readValFound && writeCheck == FLASH_WRITE_KEY){
       return readVal;
     }else{
       // Use init value from array

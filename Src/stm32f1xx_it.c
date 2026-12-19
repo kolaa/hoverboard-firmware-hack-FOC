@@ -71,6 +71,20 @@ void NMI_Handler(void) {
   /* USER CODE END NonMaskableInt_IRQn 1 */
 }
 
+/* Safety stop used by the fault handlers: disable both motor bridges.
+ * The PWM outputs are forced inactive (MOE = 0) so the power stage cannot
+ * keep driving the motors while the CPU is halted in the fault loop. */
+static void FaultStopMotors(void) {
+  LEFT_TIM->CCR1  = 0;
+  LEFT_TIM->CCR2  = 0;
+  LEFT_TIM->CCR3  = 0;
+  RIGHT_TIM->CCR1 = 0;
+  RIGHT_TIM->CCR2 = 0;
+  RIGHT_TIM->CCR3 = 0;
+  LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
+  RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+}
+
 /**
 * @brief This function handles Hard fault interrupt.
 */
@@ -78,6 +92,7 @@ void HardFault_Handler(void) {
   /* USER CODE BEGIN HardFault_IRQn 0 */
 
   /* USER CODE END HardFault_IRQn 0 */
+  FaultStopMotors();
   while(1) {
   }
   /* USER CODE BEGIN HardFault_IRQn 1 */
@@ -92,6 +107,7 @@ void MemManage_Handler(void) {
   /* USER CODE BEGIN MemoryManagement_IRQn 0 */
 
   /* USER CODE END MemoryManagement_IRQn 0 */
+  FaultStopMotors();
   while(1) {
   }
   /* USER CODE BEGIN MemoryManagement_IRQn 1 */
@@ -106,6 +122,7 @@ void BusFault_Handler(void) {
   /* USER CODE BEGIN BusFault_IRQn 0 */
 
   /* USER CODE END BusFault_IRQn 0 */
+  FaultStopMotors();
   while(1) {
   }
   /* USER CODE BEGIN BusFault_IRQn 1 */
@@ -120,6 +137,7 @@ void UsageFault_Handler(void) {
   /* USER CODE BEGIN UsageFault_IRQn 0 */
 
   /* USER CODE END UsageFault_IRQn 0 */
+  FaultStopMotors();
   while(1) {
   }
   /* USER CODE BEGIN UsageFault_IRQn 1 */
@@ -235,8 +253,10 @@ void DMA1_Channel5_IRQHandler(void)
 #ifdef CONTROL_PPM_LEFT
 void EXTI3_IRQHandler(void)
 {
-  __HAL_GPIO_EXTI_CLEAR_IT(PPM_PIN);
-  PPM_ISR_Callback();    
+  if (__HAL_GPIO_EXTI_GET_IT(PPM_PIN) != RESET) {
+    __HAL_GPIO_EXTI_CLEAR_IT(PPM_PIN);
+    PPM_ISR_Callback();
+  }
 }
 #endif
 #ifdef CONTROL_PPM_RIGHT
@@ -252,14 +272,18 @@ void EXTI15_10_IRQHandler(void)
 #ifdef CONTROL_PWM_LEFT
 void EXTI2_IRQHandler(void)
 {    
-  __HAL_GPIO_EXTI_CLEAR_IT(PWM_PIN_CH1);
-  PWM_ISR_CH1_Callback();
+  if (__HAL_GPIO_EXTI_GET_IT(PWM_PIN_CH1) != RESET) {
+    __HAL_GPIO_EXTI_CLEAR_IT(PWM_PIN_CH1);
+    PWM_ISR_CH1_Callback();
+  }
 }
 
 void EXTI3_IRQHandler(void)
 {
-  __HAL_GPIO_EXTI_CLEAR_IT(PWM_PIN_CH2);
-  PWM_ISR_CH2_Callback();    
+  if (__HAL_GPIO_EXTI_GET_IT(PWM_PIN_CH2) != RESET) {
+    __HAL_GPIO_EXTI_CLEAR_IT(PWM_PIN_CH2);
+    PWM_ISR_CH2_Callback();
+  }
 }
 #endif
 #ifdef CONTROL_PWM_RIGHT
@@ -346,7 +370,9 @@ void USART2_IRQHandler(void)
   /* USER CODE BEGIN USART2_IRQn 1 */
   if(RESET != __HAL_UART_GET_IT_SOURCE(&huart2, UART_IT_IDLE)) {  // Check for IDLE line interrupt
       __HAL_UART_CLEAR_IDLEFLAG(&huart2);                         // Clear IDLE line flag (otherwise it will continue to enter interrupt)
-      usart2_rx_check();                                          // Check for data to process
+      #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+      usart2_rx_pending = 1;                                      // Data is processed in the main loop (not in the ISR)
+      #endif
   }
   /* USER CODE END USART2_IRQn 1 */
 }
@@ -365,7 +391,9 @@ void USART3_IRQHandler(void)
   /* USER CODE BEGIN USART2_IRQn 1 */
   if(RESET != __HAL_UART_GET_IT_SOURCE(&huart3, UART_IT_IDLE)) {  // Check for IDLE line interrupt  
       __HAL_UART_CLEAR_IDLEFLAG(&huart3);                         // Clear IDLE line flag (otherwise it will continue to enter interrupt)
-      usart3_rx_check();                                          // Check for data to process
+      #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+      usart3_rx_pending = 1;                                      // Data is processed in the main loop (not in the ISR)
+      #endif
   }
   /* USER CODE END USART2_IRQn 1 */
 }

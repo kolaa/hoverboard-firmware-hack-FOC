@@ -26,6 +26,14 @@
 #include "stm32f1xx_hal.h"
 #include "config.h"
 
+// Poweroff reasons, sent to the ROS2 driver in the poweroff status frame
+#define POWEROFF_REASON_NONE         0
+#define POWEROFF_REASON_BATTERY      1
+#define POWEROFF_REASON_TEMPERATURE  2
+#define POWEROFF_REASON_INACTIVITY   3
+#define POWEROFF_REASON_BUTTON       4
+#define POWEROFF_REASON_ERROR        5
+
 #define LEFT_HALL_U_PIN GPIO_PIN_5
 #define LEFT_HALL_V_PIN GPIO_PIN_6
 #define LEFT_HALL_W_PIN GPIO_PIN_7
@@ -249,6 +257,7 @@ void I2C_Init(void);
 nunchuk_state Nunchuk_Read(void);
 void PPM_Init(void);
 void PPM_ISR_Callback(void);
+void PPM_GetSnapshot(uint16_t *snapshot);
 void PWM_Init(void);
 void PWM_ISR_CH1_Callback(void);
 void PWM_ISR_CH2_Callback(void);

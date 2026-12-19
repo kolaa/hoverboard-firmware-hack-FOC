@@ -325,9 +325,10 @@ uint16_t EE_VerifyPageFullyErased(uint32_t Address)
 {
   uint32_t readstatus = 1;
   uint16_t addressvalue = 0x5555;
+  uint32_t endAddress = Address + PAGE_SIZE - 1;
 
-  /* Check each active page address starting from end */
-  while (Address <= PAGE0_END_ADDRESS)
+  /* Check each active page address */
+  while (Address <= endAddress)
   {
     /* Get the current location content to be compared with virtual address */
     addressvalue = (*(__IO uint16_t*)Address);
@@ -341,8 +342,8 @@ uint16_t EE_VerifyPageFullyErased(uint32_t Address)
 
       break;
     }
-    /* Next address location */
-    Address = Address + 4;
+    /* Next address location (16 bit half-word) */
+    Address = Address + 2;
   }
 
   /* Return readstatus value: (0: Page not erased, 1: Page erased) */
