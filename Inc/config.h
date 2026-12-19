@@ -343,6 +343,10 @@
   #undef  CTRL_MOD_REQ
   #define CTRL_MOD_REQ           SPD_MODE
 
+  // The ROS2 driver must explicitly send ARM before the motors can run.
+  // Without ARM (or after DISARM / timeout / error) the motors stay disabled.
+  #define REQUIRE_EXPLICIT_ARM
+
   // #define SIDEBOARD_SERIAL_USART2 0
   #define CONTROL_SERIAL_USART2  0    // left sensor board cable, disable if ADC or PPM is used! For Arduino control check the hoverSerial.ino
   #define FEEDBACK_SERIAL_USART2      // left sensor board cable, disable if ADC or PPM is used!

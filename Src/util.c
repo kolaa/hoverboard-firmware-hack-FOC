@@ -1218,6 +1218,154 @@ void readCommand(void) {
 }
 
 
+/* =========================== ARM/DISARM Protocol =========================== */
+
+volatile uint8_t armRequested = 0;          // ARM received and not revoked
+
+#if defined(CONTROL_SERIAL_USART2) || defined(CONTROL_SERIAL_USART3)
+
+/* Inbound ARM/DISARM command (ROS2 driver -> firmware), 10 bytes */
+typedef struct {
+  uint16_t start;        // ARM_CMD_FRAME
+  uint8_t  version;      // ARM_PROTO_VERSION
+  uint8_t  command;      // ARM_CMD_ARM / ARM_CMD_DISARM
+  uint16_t session_id;   // driver run identifier
+  uint16_t sequence;     // request number inside the session
+  uint16_t crc;          // CRC16-CCITT-FALSE over the first 8 bytes
+} SerialArmCommand;
+
+/* Outbound ARM/DISARM status (firmware -> ROS2 driver), 14 bytes */
+typedef struct {
+  uint16_t start;        // ARM_STATUS_FRAME
+  uint8_t  version;      // ARM_PROTO_VERSION
+  uint8_t  state;        // ARM_STATE_*
+  uint8_t  command;      // last processed command
+  uint8_t  result;       // ARM_RESULT_*
+  uint8_t  reason;       // ARM_REASON_*
+  uint8_t  reserved;
+  uint16_t session_id;   // echo of the request
+  uint16_t sequence;     // echo of the request
+  uint16_t crc;          // CRC16-CCITT-FALSE over the first 12 bytes
+} SerialArmStatus;
+
+_Static_assert(sizeof(SerialArmCommand) == 10, "SerialArmCommand layout changed");
+_Static_assert(sizeof(SerialArmStatus)  == 14, "SerialArmStatus layout changed");
+
+static uint16_t armSessionLast = 0;
+static uint16_t armSeqLast     = 0;
+static uint8_t  armCmdLast     = 0;
+
+/* CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF). Must match the ROS2 driver. */
+static uint16_t crc16CcittFalse(const uint8_t *data, uint32_t len) {
+  uint16_t crc = 0xFFFF;
+  for (uint32_t i = 0; i < len; i++) {
+    crc ^= (uint16_t)data[i] << 8;
+    for (uint8_t b = 0; b < 8; b++) {
+      crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+    }
+  }
+  return crc;
+}
+
+static uint8_t armStateNow(void) {
+  if (enable)       return ARM_STATE_ARMED;
+  if (armRequested) return ARM_STATE_WAIT_NEUTRAL;
+  return ARM_STATE_DISARMED;
+}
+
+static void sendArmStatus(uint8_t state, uint8_t command, uint8_t result, uint8_t reason,
+                          uint16_t session, uint16_t seq) {
+  SerialArmStatus s = {0};
+  s.start      = (uint16_t)ARM_STATUS_FRAME;
+  s.version    = ARM_PROTO_VERSION;
+  s.state      = state;
+  s.command    = command;
+  s.result     = result;
+  s.reason     = reason;
+  s.session_id = session;
+  s.sequence   = seq;
+  s.crc        = crc16CcittFalse((const uint8_t *)&s, sizeof(s) - 2);
+
+  #if defined(FEEDBACK_SERIAL_USART2)
+    if (huart2.gState == HAL_UART_STATE_READY) {
+      HAL_UART_Transmit(&huart2, (uint8_t *)&s, sizeof(s), 20);
+    }
+  #endif
+  #if defined(FEEDBACK_SERIAL_USART3)
+    if (huart3.gState == HAL_UART_STATE_READY) {
+      HAL_UART_Transmit(&huart3, (uint8_t *)&s, sizeof(s), 20);
+    }
+  #endif
+}
+
+/* Send an ARM status frame when the actual arm state changes (e.g. neutral
+ * confirmed, emergency timeout, DISARM). */
+void sendArmStateIfChanged(void) {
+  static uint8_t lastState = 0xFF;
+  uint8_t state = armStateNow();
+  if (state != lastState) {
+    uint8_t reason = ARM_REASON_NONE;
+    if (state == ARM_STATE_DISARMED && controlTimeoutLatched) reason = ARM_REASON_EMERGENCY;
+    lastState = state;
+    sendArmStatus(state, armCmdLast, ARM_RESULT_OK, reason, armSessionLast, armSeqLast);
+  }
+}
+
+static void handleArmCommand(SerialArmCommand *cmd) {
+  if (cmd->start != ARM_CMD_FRAME || cmd->version != ARM_PROTO_VERSION) {
+    return;
+  }
+  if (cmd->crc != crc16CcittFalse((const uint8_t *)cmd, sizeof(*cmd) - 2)) {
+    return;
+  }
+
+  uint8_t result = ARM_RESULT_OK;
+  uint8_t reason = ARM_REASON_NONE;
+
+  /* Ignore duplicated / delayed requests of the same session */
+  if (cmd->session_id == armSessionLast && (int16_t)(cmd->sequence - armSeqLast) <= 0) {
+    result = ARM_RESULT_REJECTED;
+    reason = ARM_REASON_STALE;
+  } else {
+    armSessionLast = cmd->session_id;
+    armSeqLast     = cmd->sequence;
+    armCmdLast     = cmd->command;
+
+    if (cmd->command == ARM_CMD_DISARM) {
+      armRequested = 0;
+      enable = 0;
+      LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
+      RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+    } else if (cmd->command == ARM_CMD_ARM) {
+      if (rtY_Left.z_errCode || rtY_Right.z_errCode) {
+        result = ARM_RESULT_REJECTED; reason = ARM_REASON_MOTOR_FAULT;
+      } else if (buttonInhibit) {
+        result = ARM_RESULT_REJECTED; reason = ARM_REASON_BUTTON;
+      } else if (timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen ||
+                 ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS)) {
+        result = ARM_RESULT_REJECTED; reason = ARM_REASON_NO_INPUT;
+      } else if (ABS(input1[inIdx].cmd) >= 50 || ABS(input2[inIdx].cmd) >= 50) {
+        result = ARM_RESULT_REJECTED; reason = ARM_REASON_NOT_NEUTRAL;
+      } else {
+        armRequested = 1;
+        resetNeutralConfirmation();   // renewed neutral confirmation after ARM
+      }
+    } else {
+      result = ARM_RESULT_REJECTED; reason = ARM_REASON_BAD_COMMAND;
+    }
+  }
+
+  uint8_t state = armStateNow();
+  if (cmd->command == ARM_CMD_DISARM) state = ARM_STATE_DISARMED;
+  sendArmStatus(state, cmd->command, result, reason, cmd->session_id, cmd->sequence);
+}
+
+#else
+/* No serial control input in this variant: ARM/DISARM is not supported */
+void sendArmStateIfChanged(void) { }
+#endif
+
+
 /*
  * USART Rx handling
  * - the DMA transfers the received bytes into a circular buffer
@@ -1232,6 +1380,9 @@ volatile uint8_t usart2_rx_error = 0;
   #if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
   static FrameParser usart2_parser;
   static uint8_t     usart2_parser_ready = 0;
+    #if defined(CONTROL_SERIAL_USART2)
+    static FrameParser usart2_armParser;
+    #endif
   #endif
 #endif
 #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
@@ -1241,13 +1392,23 @@ volatile uint8_t usart3_rx_error = 0;
   #if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
   static FrameParser usart3_parser;
   static uint8_t     usart3_parser_ready = 0;
+    #if defined(CONTROL_SERIAL_USART3)
+    static FrameParser usart3_armParser;
+    #endif
   #endif
 #endif
 
 #if defined(CONTROL_SERIAL_USART2) || defined(CONTROL_SERIAL_USART3)
 /* Feed received bytes to the control frame parser */
-static void usartFeedCommand(FrameParser *parser, const uint8_t *data, uint32_t len, uint8_t usart_idx) {
+static void usartFeedCommand(FrameParser *parser, FrameParser *armParser, const uint8_t *data, uint32_t len, uint8_t usart_idx) {
   for (uint32_t i = 0; i < len; i++) {
+    #if defined(CONTROL_SERIAL_USART2) || defined(CONTROL_SERIAL_USART3)
+    if (FrameParser_Feed(armParser, data[i])) {
+      SerialArmCommand armCmd;
+      memcpy(&armCmd, armParser->buf, sizeof(armCmd));
+      handleArmCommand(&armCmd);
+    }
+    #endif
     if (!FrameParser_Feed(parser, data[i])) continue;
     uint8_t accepted = 0;
     while (!accepted) {
@@ -1305,6 +1466,7 @@ static void usart2_parserSetup(void) {
     #else
     FrameParser_Init(&usart2_parser, (uint8_t)SERIAL_START_FRAME, (uint8_t)(SERIAL_START_FRAME >> 8), commandL_len);
     #endif
+    FrameParser_Init(&usart2_armParser, (uint8_t)ARM_CMD_FRAME, (uint8_t)(ARM_CMD_FRAME >> 8), sizeof(SerialArmCommand));
   #else
     FrameParser_Init(&usart2_parser, (uint8_t)SERIAL_START_FRAME, (uint8_t)(SERIAL_START_FRAME >> 8), Sideboard_L_len);
   #endif
@@ -1320,6 +1482,7 @@ static void usart3_parserSetup(void) {
     #else
     FrameParser_Init(&usart3_parser, (uint8_t)SERIAL_START_FRAME, (uint8_t)(SERIAL_START_FRAME >> 8), commandR_len);
     #endif
+    FrameParser_Init(&usart3_armParser, (uint8_t)ARM_CMD_FRAME, (uint8_t)(ARM_CMD_FRAME >> 8), sizeof(SerialArmCommand));
   #else
     FrameParser_Init(&usart3_parser, (uint8_t)SERIAL_START_FRAME, (uint8_t)(SERIAL_START_FRAME >> 8), Sideboard_R_len);
   #endif
@@ -1445,8 +1608,8 @@ void usart2_rx_check(void)
     usart_process_debug(&rx_buffer_L[start], first);
     if (n > first) usart_process_debug(&rx_buffer_L[0], n - first);
     #elif defined(CONTROL_SERIAL_USART2)
-    usartFeedCommand(&usart2_parser, &rx_buffer_L[start], first, 2);
-    if (n > first) usartFeedCommand(&usart2_parser, &rx_buffer_L[0], n - first, 2);
+    usartFeedCommand(&usart2_parser, &usart2_armParser, &rx_buffer_L[start], first, 2);
+    if (n > first) usartFeedCommand(&usart2_parser, &usart2_armParser, &rx_buffer_L[0], n - first, 2);
     #elif defined(SIDEBOARD_SERIAL_USART2)
     usartFeedSideboard(&usart2_parser, &rx_buffer_L[start], first, 2);
     if (n > first) usartFeedSideboard(&usart2_parser, &rx_buffer_L[0], n - first, 2);
@@ -1495,8 +1658,8 @@ void usart3_rx_check(void)
     usart_process_debug(&rx_buffer_R[start], first);
     if (n > first) usart_process_debug(&rx_buffer_R[0], n - first);
     #elif defined(CONTROL_SERIAL_USART3)
-    usartFeedCommand(&usart3_parser, &rx_buffer_R[start], first, 3);
-    if (n > first) usartFeedCommand(&usart3_parser, &rx_buffer_R[0], n - first, 3);
+    usartFeedCommand(&usart3_parser, &usart3_armParser, &rx_buffer_R[start], first, 3);
+    if (n > first) usartFeedCommand(&usart3_parser, &usart3_armParser, &rx_buffer_R[0], n - first, 3);
     #elif defined(SIDEBOARD_SERIAL_USART3)
     usartFeedSideboard(&usart3_parser, &rx_buffer_R[start], first, 3);
     if (n > first) usartFeedSideboard(&usart3_parser, &rx_buffer_R[0], n - first, 3);

@@ -22,6 +22,7 @@ static ControlSafetyInput neutralInput(uint32_t now) {
   in.commandFresh   = 1;
   in.neutralFrames  = 5;
   in.neutralStartMs = now - 150;
+  in.armAllowed     = 1;
   return in;
 }
 
@@ -240,6 +241,28 @@ int main(void) {
     in.neutralFrames = 0;
     out = step(&cs, &in);
     CHECK(out.armed == 0);
+  }
+
+  // 20. Explicit ARM gate: without ARM nothing is enabled, with ARM neutral arms
+  {
+    ControlSafety_Init(&cs);
+    ControlSafetyInput in = neutralInput(7000);
+    in.armAllowed = 0;
+    out = step(&cs, &in);
+    CHECK(out.armed == 0);
+    in.armAllowed = 1;
+    out = step(&cs, &in);
+    CHECK(out.armed == 1);
+  }
+
+  // 21. DISARM while running revokes the permission immediately
+  {
+    ControlSafetyInput in = neutralInput(7100);
+    in.motorEnabled = 1;
+    in.armAllowed = 0;                  // DISARM
+    out = step(&cs, &in);
+    CHECK(out.armed == 0);
+    CHECK(out.state != CS_RUNNING);
   }
 
   if (failures == 0) {

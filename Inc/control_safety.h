@@ -31,6 +31,7 @@ typedef struct {
   uint8_t  errCode;         // motor error
   uint8_t  buttonInhibit;    // power button sequence in progress
   uint8_t  timeoutLatched;  // emergency control timeout latched
+  uint8_t  armAllowed;      // explicit ARM received (always 1 if not required)
   uint8_t  motorEnabled;    // current motor enable state
   uint16_t neutralFrames;   // consecutive neutral frames
   uint32_t neutralStartMs;  // tick of the first frame of the neutral sequence

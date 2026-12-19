@@ -80,6 +80,8 @@ extern volatile uint32_t lastValidCommandTick; // refreshed only on a validated 
 extern volatile uint32_t validCommandCounter;  // number of validated commands (for neutral confirmation)
 extern volatile uint8_t  controlTimeoutLatched; // control timeout occurred: neutral required to re-arm
 extern volatile uint8_t  buttonInhibit;         // power button sequence in progress: no motor arming
+extern volatile uint8_t  armRequested;          // explicit ARM received (REQUIRE_EXPLICIT_ARM)
+void sendArmStateIfChanged(void);
 extern volatile uint32_t uartErrorCount;        // UART hardware error counter
 extern volatile uint32_t checksumErrorCount;    // rejected frames due to a bad checksum
 extern volatile uint32_t uartDmaOverflowCount;  // circular DMA buffer overrun

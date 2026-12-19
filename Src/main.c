@@ -552,6 +552,15 @@ int main(void) {
         resetNeutralConfirmation();
       }
 
+      /* ARM permission is revoked once on a fault (not continuously, so a new
+       * ARM sent after the fault is not immediately discarded again). */
+      static uint8_t revokePrev = 0;
+      uint8_t revoke = (controlTimeoutLatched || errCode || buttonInhibit) ? 1 : 0;
+      if (revoke && !revokePrev) {
+        armRequested = 0;
+      }
+      revokePrev = revoke;
+
       ControlSafetyInput safeIn;
       safeIn.nowMs          = HAL_GetTick();
       safeIn.inputValid     = !inputTimeout;
@@ -562,6 +571,11 @@ int main(void) {
       safeIn.motorEnabled   = enable;
       safeIn.neutralFrames  = consecutiveNeutralFrames;
       safeIn.neutralStartMs = neutralStartTick;
+      #if defined(REQUIRE_EXPLICIT_ARM)
+      safeIn.armAllowed     = armRequested;
+      #else
+      safeIn.armAllowed     = 1;
+      #endif
 
       ControlSafetyOutput safeOut = ControlSafety_Update(&motorSafety, &safeIn);
       controlState = (uint8_t)safeOut.state;
@@ -585,6 +599,7 @@ int main(void) {
         #endif
       }
       enable = safeOut.armed;
+      sendArmStateIfChanged();            // report arm state changes to the ROS2 driver
 
       // ####### VARIANT_HOVERCAR #######
       #if defined(VARIANT_HOVERCAR) || defined(VARIANT_SKATEBOARD) || defined(ELECTRIC_BRAKE_ENABLE)

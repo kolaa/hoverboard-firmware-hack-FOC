@@ -71,6 +71,26 @@
 #define DIAG_FAULT_CHECKSUM_ERROR  (1UL << 8)
 #define DIAG_FAULT_FOC_OVERRUN     (1UL << 9)
 
+// ARM/DISARM protocol (ROS2 driver <-> firmware)
+#define ARM_CMD_FRAME             0xABC0
+#define ARM_STATUS_FRAME          0xABC1
+#define ARM_PROTO_VERSION         1
+#define ARM_CMD_DISARM            0
+#define ARM_CMD_ARM               1
+#define ARM_STATE_DISARMED        0
+#define ARM_STATE_WAIT_NEUTRAL    1
+#define ARM_STATE_ARMED           2
+#define ARM_RESULT_OK             0
+#define ARM_RESULT_REJECTED       1
+#define ARM_REASON_NONE           0
+#define ARM_REASON_NOT_NEUTRAL    1
+#define ARM_REASON_MOTOR_FAULT    2
+#define ARM_REASON_STALE          3
+#define ARM_REASON_BAD_COMMAND    4
+#define ARM_REASON_BUTTON         5
+#define ARM_REASON_EMERGENCY      6
+#define ARM_REASON_NO_INPUT       7
+
 #define LEFT_HALL_U_PIN GPIO_PIN_5
 #define LEFT_HALL_V_PIN GPIO_PIN_6
 #define LEFT_HALL_W_PIN GPIO_PIN_7
