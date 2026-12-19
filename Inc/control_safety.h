@@ -21,6 +21,8 @@ typedef enum {
 
 typedef struct {
   cs_state_t state;
+  uint32_t   latchMs;     // time when the emergency timeout was latched
+  uint8_t    latchSeen;    // latch already observed (to remember latchMs once)
 } ControlSafety;
 
 typedef struct {

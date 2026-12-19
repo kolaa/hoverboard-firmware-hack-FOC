@@ -94,6 +94,7 @@ extern uint16_t          focMaxUs;              // max FOC interrupt duration [u
 extern uint16_t          focPeakUs;             // max FOC interrupt duration [us] since boot
 extern volatile uint32_t focMaxCycles;          // max FOC interrupt duration [CPU cycles]
 extern volatile uint32_t focPeakCycles;
+extern volatile uint32_t focBudgetCycles;
 extern volatile uint16_t focOverrunCount;
 extern uint8_t           controlState;          // arming state machine state
 extern volatile uint16_t consecutiveNeutralFrames;

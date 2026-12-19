@@ -303,6 +303,7 @@ int main(void) {
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CYCCNT = 0;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+  focBudgetCycles = SystemCoreClock / PWM_FREQ;   // FOC interrupt time budget in CPU cycles
 
   MX_IWDG_Init();             // Independent watchdog: reset the board if the firmware hangs
 

@@ -68,14 +68,15 @@ volatile uint32_t focPeakCycles = 0;    // max duration since boot
 volatile uint16_t focOverrunCount = 0;  // number of FOC interrupts above the time budget
 
 /* FOC interrupt timing: full handler, including the early return paths.
- * Budget at 16 kHz and 72 MHz = 62.5 us = 4500 cycles. */
-#define FOC_BUDGET_CYCLES   (72000000UL / 16000UL)
+ * Time budget = CPU clock / FOC frequency (64 MHz / 16 kHz = 4000 cycles = 62.5 us).
+ * The value is computed in main after the clock configuration. */
+volatile uint32_t focBudgetCycles = 4000;
 #define FOC_TIMING_START()  uint32_t focT0 = DWT->CYCCNT
 #define FOC_TIMING_END()    do { \
     uint32_t focDt_ = DWT->CYCCNT - focT0; \
     if (focDt_ > focMaxCycles)  focMaxCycles  = focDt_; \
     if (focDt_ > focPeakCycles) focPeakCycles = focDt_; \
-    if (focDt_ > FOC_BUDGET_CYCLES) focOverrunCount++; \
+    if (focDt_ > focBudgetCycles) focOverrunCount++; \
   } while (0)
 static uint8_t  buzzerPrev  = 0;
 static uint8_t  buzzerIdx   = 0;

@@ -124,14 +124,21 @@ int main(void) {
     CHECK(out.armed == 0);
   }
 
-  // 12. Timeout latch blocks arming until a confirmed neutral clears it
+  // 12. Timeout latch: a neutral sequence started BEFORE the latch cannot re-arm,
+  //     a new one after the latch re-arms and clears the latch
   {
     ControlSafety_Init(&cs);
     ControlSafetyInput in = neutralInput(1300);
     in.timeoutLatched = 1;
     out = ControlSafety_Update(&cs, &in);
     CHECK(out.armed == 0);
-    in.timeoutLatched = 0;
+    in.neutralFrames = 6;              // one more frame, same (pre-latch) sequence
+    in.nowMs = 1310;
+    out = ControlSafety_Update(&cs, &in);
+    CHECK(out.armed == 0);
+    in.neutralStartMs = 1320;           // new sequence after the latch
+    in.neutralFrames = 5;
+    in.nowMs = 1450;
     out = ControlSafety_Update(&cs, &in);
     CHECK(out.armed == 1);
     CHECK(out.rearmed == 1);
@@ -155,6 +162,80 @@ int main(void) {
     in.commandFresh = 1;
     in.motorEnabled = 1;          // inconsistency (e.g. after a button poweroff)
     in.neutralFrames = 0;
+    out = ControlSafety_Update(&cs, &in);
+    CHECK(out.armed == 0);
+  }
+
+  // 15. Latch -> communication back -> 50 neutral frames -> exactly one re-arm
+  {
+    ControlSafety_Init(&cs);
+    ControlSafetyInput in = neutralInput(2000);
+    in.timeoutLatched = 1;
+    in.motorEnabled   = 1;
+    out = ControlSafety_Update(&cs, &in);
+    CHECK(out.armed == 0);
+    int rearmed = 0;
+    for (int k = 1; k <= 50; k++) {
+      in.nowMs          = 2000 + (uint32_t)k * 10;
+      in.neutralFrames  = (uint16_t)k;
+      in.neutralStartMs = 2000;          // sequence started at/after the latch
+      out = ControlSafety_Update(&cs, &in);
+      rearmed += out.rearmed;
+    }
+    CHECK(rearmed == 1);
+    CHECK(out.armed == 1);
+  }
+
+  // 16. Latch -> recovery with a non-neutral command -> blocked
+  {
+    ControlSafety_Init(&cs);
+    ControlSafetyInput in = neutralInput(3000);
+    in.timeoutLatched = 1;
+    (void)ControlSafety_Update(&cs, &in);
+    in.neutralFrames = 0;
+    in.nowMs = 3100;
+    out = ControlSafety_Update(&cs, &in);
+    CHECK(out.armed == 0);
+  }
+
+  // 17. Neutral before the fault -> fault -> one new frame -> blocked
+  {
+    ControlSafety_Init(&cs);
+    ControlSafetyInput in = neutralInput(4000);   // sequence from 3850
+    in.motorEnabled   = 1;
+    in.timeoutLatched = 1;
+    (void)ControlSafety_Update(&cs, &in);          // latch at 4000
+    in.nowMs         = 4010;
+    in.neutralFrames = 6;                          // one new frame, old sequence
+    out = ControlSafety_Update(&cs, &in);
+    CHECK(out.armed == 0);
+  }
+
+  // 18. Second fault during the neutral confirmation resets it
+  {
+    ControlSafety_Init(&cs);
+    ControlSafetyInput in = neutralInput(5000);
+    in.timeoutLatched = 1;
+    (void)ControlSafety_Update(&cs, &in);
+    in.nowMs          = 5200;                      // neutral sequence in progress
+    in.neutralFrames  = 10;
+    in.neutralStartMs = 5100;
+    in.commandFresh   = 0;                        // new fault
+    out = ControlSafety_Update(&cs, &in);
+    CHECK(out.armed == 0);
+    in.commandFresh  = 1;
+    in.neutralFrames = 0;                         // firmware resets the confirmation
+    in.nowMs         = 5210;
+    out = ControlSafety_Update(&cs, &in);
+    CHECK(out.armed == 0);
+  }
+
+  // 19. Motor error at the communication recovery -> blocked
+  {
+    ControlSafety_Init(&cs);
+    ControlSafetyInput in = neutralInput(6000);
+    in.timeoutLatched = 1;
+    in.errCode = 1;
     out = ControlSafety_Update(&cs, &in);
     CHECK(out.armed == 0);
   }
