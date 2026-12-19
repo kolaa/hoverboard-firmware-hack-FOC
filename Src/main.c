@@ -553,15 +553,17 @@ int main(void) {
         resetNeutralConfirmation();
       }
 
-      /* ARM permission is revoked once on a fault or loss of the command stream
-       * (not continuously, so a new ARM sent afterwards is not discarded again). */
-      static uint8_t revokePrev = 0;
-      uint8_t revoke = (controlTimeoutLatched || errCode || buttonInhibit ||
-                        cmdStale || inputTimeout) ? 1 : 0;
-      if (revoke && !revokePrev) {
+      /* Current blocking conditions revoke the permission immediately */
+      if (errCode || buttonInhibit || cmdStale || inputTimeout) {
         armRequested = 0;
       }
-      revokePrev = revoke;
+      /* The emergency latch revokes on its rising edge only: it stays active
+       * until a neutral re-arm, which must still be possible. */
+      static uint8_t latchPrev = 0;
+      if (controlTimeoutLatched && !latchPrev) {
+        armRequested = 0;
+      }
+      latchPrev = controlTimeoutLatched;
 
       ControlSafetyInput safeIn;
       safeIn.nowMs          = HAL_GetTick();

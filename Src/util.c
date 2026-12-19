@@ -1255,16 +1255,28 @@ _Static_assert(sizeof(SerialArmStatus)  == 14, "SerialArmStatus layout changed")
 static ArmSession armSession;
 static uint8_t  armCmdLast      = 0;
 
+#define ARM_TX_QUEUE_LEN 4
+typedef struct {
+  SerialArmStatus buf[ARM_TX_QUEUE_LEN];
+  uint8_t head;
+  uint8_t count;
+} ArmTxQueue;
+
 #if defined(FEEDBACK_SERIAL_USART2)
-static SerialArmStatus armStatusNext_L;
+static ArmTxQueue     armTx_L;
 static SerialArmStatus armStatusDma_L;
-static uint8_t armStatusPending_L = 0;
 #endif
 #if defined(FEEDBACK_SERIAL_USART3)
-static SerialArmStatus armStatusNext_R;
+static ArmTxQueue     armTx_R;
 static SerialArmStatus armStatusDma_R;
-static uint8_t armStatusPending_R = 0;
 #endif
+
+static void armTxPush(ArmTxQueue *q, const SerialArmStatus *s) {
+  if (q->count < ARM_TX_QUEUE_LEN) {
+    q->buf[(q->head + q->count) % ARM_TX_QUEUE_LEN] = *s;
+    q->count++;
+  }
+}
 
 /* CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF). Must match the ROS2 driver. */
 static uint16_t crc16CcittFalse(const uint8_t *data, uint32_t len) {
@@ -1300,30 +1312,30 @@ static void sendArmStatus(uint8_t state, uint8_t command, uint8_t result, uint8_
   /* Queue the frame: it is sent with DMA as soon as the UART is free, so an
    * acknowledgement is not silently lost when a feedback frame is running. */
   #if defined(FEEDBACK_SERIAL_USART2)
-    armStatusNext_L    = s;               // latest status wins
-    armStatusPending_L = 1;
+    armTxPush(&armTx_L, &s);
   #endif
   #if defined(FEEDBACK_SERIAL_USART3)
-    armStatusNext_R    = s;
-    armStatusPending_R = 1;
+    armTxPush(&armTx_R, &s);
   #endif
 }
 
 /* Start the pending ARM status transfers (priority over feedback/diagnostics) */
 void armStatusService(void) {
   #if defined(FEEDBACK_SERIAL_USART2)
-    if (armStatusPending_L && huart2.gState == HAL_UART_STATE_READY) {
-      armStatusDma_L = armStatusNext_L;
+    if (armTx_L.count > 0 && huart2.gState == HAL_UART_STATE_READY) {
+      armStatusDma_L = armTx_L.buf[armTx_L.head];
       if (HAL_UART_Transmit_DMA(&huart2, (uint8_t *)&armStatusDma_L, sizeof(armStatusDma_L)) == HAL_OK) {
-        armStatusPending_L = 0;
+        armTx_L.head = (uint8_t)((armTx_L.head + 1) % ARM_TX_QUEUE_LEN);
+        armTx_L.count--;
       }
     }
   #endif
   #if defined(FEEDBACK_SERIAL_USART3)
-    if (armStatusPending_R && huart3.gState == HAL_UART_STATE_READY) {
-      armStatusDma_R = armStatusNext_R;
+    if (armTx_R.count > 0 && huart3.gState == HAL_UART_STATE_READY) {
+      armStatusDma_R = armTx_R.buf[armTx_R.head];
       if (HAL_UART_Transmit_DMA(&huart3, (uint8_t *)&armStatusDma_R, sizeof(armStatusDma_R)) == HAL_OK) {
-        armStatusPending_R = 0;
+        armTx_R.head = (uint8_t)((armTx_R.head + 1) % ARM_TX_QUEUE_LEN);
+        armTx_R.count--;
       }
     }
   #endif
