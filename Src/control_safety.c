@@ -55,6 +55,7 @@ ControlSafetyOutput ControlSafety_Update(ControlSafety *cs, const ControlSafetyI
       in->neutralFrames >= CS_NEUTRAL_MIN_FRAMES &&
       (uint32_t)(in->nowMs - in->neutralStartMs) >= CS_NEUTRAL_MIN_MS) {
     cs->state = CS_RUNNING;
+    cs->latchSeen = 0;      // a new latch right after arming must be treated as new
     out.rearmed = 1;
   }
 

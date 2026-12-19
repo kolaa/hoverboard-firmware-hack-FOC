@@ -163,6 +163,14 @@ int main(void) {
     }
     CHECK(rearmed == 1);
     CHECK(out.armed == 1);
+
+    // 13b. A new latch set immediately after arming must be treated as new:
+    //      neutral confirmation is dropped again, no arming with old frames
+    in.timeoutLatched = 1;                      // set before the next Update call
+    in.nowMs         += 10;
+    out = step(&cs, &in);
+    CHECK(out.resetNeutral == 1);
+    CHECK(out.armed == 0);
   }
 
   // 14. Repeated communication loss right after re-arming
