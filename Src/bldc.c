@@ -62,6 +62,21 @@ uint8_t buzzerFreq          = 0;
 uint8_t buzzerPattern       = 0;
 uint8_t buzzerCount         = 0;
 volatile uint32_t buzzerTimer = 0;
+volatile uint32_t lastFocTick = 0;      // HAL tick of the last FOC interrupt (checked in SysTick)
+volatile uint32_t focMaxCycles  = 0;    // max duration of the FOC interrupt in CPU cycles (1 s window)
+volatile uint32_t focPeakCycles = 0;    // max duration since boot
+volatile uint16_t focOverrunCount = 0;  // number of FOC interrupts above the time budget
+
+/* FOC interrupt timing: full handler, including the early return paths.
+ * Budget at 16 kHz and 72 MHz = 62.5 us = 4500 cycles. */
+#define FOC_BUDGET_CYCLES   (72000000UL / 16000UL)
+#define FOC_TIMING_START()  uint32_t focT0 = DWT->CYCCNT
+#define FOC_TIMING_END()    do { \
+    uint32_t focDt_ = DWT->CYCCNT - focT0; \
+    if (focDt_ > focMaxCycles)  focMaxCycles  = focDt_; \
+    if (focDt_ > focPeakCycles) focPeakCycles = focDt_; \
+    if (focDt_ > FOC_BUDGET_CYCLES) focOverrunCount++; \
+  } while (0)
 static uint8_t  buzzerPrev  = 0;
 static uint8_t  buzzerIdx   = 0;
 static uint16_t buzzerToneCnt    = 0;   // replaces the modulo operations in the ISR
@@ -107,6 +122,8 @@ static int16_t hallTickDirection(int16_t prev, int16_t curr) {
 void DMA1_Channel1_IRQHandler(void) {
 
   DMA1->IFCR = DMA_IFCR_CTCIF1;
+  lastFocTick = HAL_GetTick();
+  FOC_TIMING_START();
   // HAL_GPIO_WritePin(LED_PORT, LED_PIN, 1);
   // HAL_GPIO_TogglePin(LED_PORT, LED_PIN);
 
@@ -118,6 +135,7 @@ void DMA1_Channel1_IRQHandler(void) {
     offsetrrC = (adc_buffer.rrC + offsetrrC) / 2;
     offsetdcl = (adc_buffer.dcl + offsetdcl) / 2;
     offsetdcr = (adc_buffer.dcr + offsetdcr) / 2;
+    FOC_TIMING_END();
     return;
   }
 
@@ -137,8 +155,19 @@ void DMA1_Channel1_IRQHandler(void) {
   curR_phaC = (int16_t)(offsetrrC - adc_buffer.rrC);
   curR_DC   = (int16_t)(offsetdcr - adc_buffer.dcr);
 
+  /* Independent control timeout: the main loop refreshes lastMainLoopTick and
+   * the input handlers refresh lastValidCommandTick. This runs in the FOC
+   * interrupt, so neither a hung main loop nor a lost command can keep the
+   * motors driving. The event is latched until a neutral re-arm (see main.c). */
+  uint8_t mainLoopStale  = ((HAL_GetTick() - lastMainLoopTick)    > CONTROL_TIMEOUT_MS);
+  uint8_t commandStale   = ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS);
+  uint8_t controlTimedOut = mainLoopStale || commandStale;
+  if (controlTimedOut && enable) {
+    controlTimeoutLatched = 1;
+  }
+
   /* Make sure to stop BOTH motors in case of an error */
-  enableFin = enable && !rtY_Left.z_errCode && !rtY_Right.z_errCode;
+  enableFin = enable && !rtY_Left.z_errCode && !rtY_Right.z_errCode && !controlTimeoutLatched;
 
   // Disable PWM when current limit is reached (current chopping)
   // This is the Level 2 of current protection. The Level 1 should kick in first given by I_MOT_MAX
@@ -196,6 +225,7 @@ void DMA1_Channel1_IRQHandler(void) {
 
   /* Check for overrun */
   if (OverrunFlag) {
+    FOC_TIMING_END();
     return;
   }
   OverrunFlag = true;
@@ -209,7 +239,7 @@ void DMA1_Channel1_IRQHandler(void) {
     /* Set motor inputs here */
     rtU_Left.b_motEna     = enableFin;
     rtU_Left.z_ctrlModReq = ctrlModReq;  
-    rtU_Left.r_inpTgt     = pwml;
+    rtU_Left.r_inpTgt     = (controlTimedOut || controlTimeoutLatched) ? 0 : pwml;
     rtU_Left.b_hallA      = hall_ul;
     rtU_Left.b_hallB      = hall_vl;
     rtU_Left.b_hallC      = hall_wl;
@@ -255,7 +285,7 @@ void DMA1_Channel1_IRQHandler(void) {
     /* Set motor inputs here */
     rtU_Right.b_motEna      = enableFin;
     rtU_Right.z_ctrlModReq  = ctrlModReq;
-    rtU_Right.r_inpTgt      = pwmr;
+    rtU_Right.r_inpTgt      = (controlTimedOut || controlTimeoutLatched) ? 0 : pwmr;
     rtU_Right.b_hallA       = hall_ur;
     rtU_Right.b_hallB       = hall_vr;
     rtU_Right.b_hallC       = hall_wr;
@@ -292,6 +322,7 @@ void DMA1_Channel1_IRQHandler(void) {
   // =================================================================
 
   /* Indicate task complete */
+  FOC_TIMING_END();
   OverrunFlag = false;
  
  // ###############################################################################

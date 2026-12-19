@@ -8,6 +8,8 @@
 
 #define NUNCHUK_I2C_ADDRESS 0xA4
 
+extern void noteControlFrame(int16_t cmd1, int16_t cmd2);   // valid command + neutral confirmation
+
 TIM_HandleTypeDef TimHandle;
 TIM_HandleTypeDef TimHandle2;
 uint8_t  ppm_count = 0;
@@ -49,6 +51,8 @@ void PPM_ISR_Callback(void) {
         ppm_captured_value[i] = ppm_captured_value_buffer[i];
       }
       ppm_seq++;                           // even: frame published
+      noteControlFrame((int16_t)(ppm_captured_value_buffer[0] - 500) * 2,
+                       (int16_t)(ppm_captured_value_buffer[1] - 500) * 2);
     }
     ppm_valid = true;
     ppm_count = 0;
@@ -151,6 +155,7 @@ void PWM_ISR_CH1_Callback(void) {
       timeoutFlgGen = 0;
       pwm_timeout_ch1 = 0;
       pwm_captured_ch1_value = CLAMP(rc_signal, 1000, 2000) - 1000;
+      noteControlFrame((int16_t)(pwm_captured_ch1_value - 500) * 2, (int16_t)(pwm_captured_ch2_value - 500) * 2);
     }
   }
 }
@@ -171,6 +176,7 @@ void PWM_ISR_CH2_Callback(void) {
       timeoutFlgGen = 0;
       pwm_timeout_ch2 = 0;
       pwm_captured_ch2_value = CLAMP(rc_signal, 1000, 2000) - 1000;
+      noteControlFrame((int16_t)(pwm_captured_ch1_value - 500) * 2, (int16_t)(pwm_captured_ch2_value - 500) * 2);
     }
   }
 }
@@ -289,6 +295,7 @@ nunchuk_state Nunchuk_Read(void) {
   static uint8_t  delay_counter = 0;
   static uint8_t  readStep = 0;
   static uint32_t readTick = 0;
+  static uint8_t  nunchuk_rx[6];
   uint16_t checksum = 0;
   uint8_t success = true;
   uint8_t i = 0;
@@ -318,6 +325,7 @@ nunchuk_state Nunchuk_Read(void) {
         case 0:
           /* Send read address of 0x00 to the Nunchuk */
           i2cBuffer[0] = 0x00;
+          timeoutCntGen = 0;               // the read spans several main loop passes
           if(!Nunchuk_tx(i2cBuffer, 1)) {
             success = false;
           }
@@ -326,11 +334,11 @@ nunchuk_state Nunchuk_Read(void) {
           break;
         case 1:
           if (HAL_GetTick() - readTick >= 3) {
-            /* Clear the receive data buffer and read back 6 bytes from the Nunchuk */
+            /* Clear the receive buffer and read back 6 bytes from the Nunchuk */
             for(i = 0; i<6; i++) {
-              nunchuk_data[i] = 0;
+              nunchuk_rx[i] = 0;
             }
-            if(!Nunchuk_rx(nunchuk_data, 6)) {
+            if(!Nunchuk_rx(nunchuk_rx, 6)) {
               success = false;
             }
             readStep = 2;
@@ -342,10 +350,16 @@ nunchuk_state Nunchuk_Read(void) {
             readStep = 0;
             /* Checksum the receive buffer to ensure it is not in an error condition, i.e. all 0x00 or 0xFF */
             for(i = 0; i<6; i++) {
-              checksum += nunchuk_data[i];
+              checksum += nunchuk_rx[i];
             }
             if(checksum == 0 || checksum == 0x5FA) {
               success = false;
+            } else {
+              /* Publish only fully validated data to the control */
+              for(i = 0; i<6; i++) {
+                nunchuk_data[i] = nunchuk_rx[i];
+              }
+              noteControlFrame((int16_t)(nunchuk_rx[0] - 127) * 8, (int16_t)(nunchuk_rx[1] - 128) * 8);
             }
           }
           break;

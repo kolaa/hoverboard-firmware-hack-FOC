@@ -50,6 +50,8 @@ extern DMA_HandleTypeDef hdma_usart3_tx;
 /* USER CODE BEGIN 0 */
 extern UART_HandleTypeDef huart2;
 extern UART_HandleTypeDef huart3;
+extern uint8_t enable;
+extern volatile uint32_t lastFocTick;
 /* USER CODE END 0 */
 
 /* External variables --------------------------------------------------------*/
@@ -83,6 +85,9 @@ static void FaultStopMotors(void) {
   RIGHT_TIM->CCR3 = 0;
   LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
   RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+  #ifndef DISABLE_BUTTON
+  HAL_GPIO_WritePin(OFF_PORT, OFF_PIN, GPIO_PIN_RESET);   // release the power latch
+  #endif
 }
 
 /**
@@ -199,6 +204,23 @@ void SysTick_Handler(void) {
   HAL_IncTick();
   HAL_SYSTICK_IRQHandler();
   /* USER CODE BEGIN SysTick_IRQn 1 */
+
+  /* Independent safety shutdown: main loop or command stream stalled */
+  if ((HAL_GetTick() - lastMainLoopTick) > CONTROL_TIMEOUT_MS ||
+      (HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS) {
+    if (enable) controlTimeoutLatched = 1;
+    LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
+    RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+  }
+  /* FOC interrupt not running anymore (e.g. DMA stopped): stop the power stage.
+   * A FOC interrupt hung INSIDE its handler cannot be preempted (same NVIC
+   * priority); that case is covered by the independent watchdog. */
+  if ((HAL_GetTick() - lastFocTick) > 5) {
+    if (enable) controlTimeoutLatched = 1;
+    LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
+    RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+  }
+
 #if defined(CONTROL_PPM_LEFT) || defined(CONTROL_PPM_RIGHT)
   PPM_SysTick_Callback();
 #endif

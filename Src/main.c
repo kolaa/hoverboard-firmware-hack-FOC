@@ -30,6 +30,7 @@
 #include "BLDC_controller.h"      /* BLDC's header file */
 #include "rtwtypes.h"
 #include "comms.h"
+#include "control_safety.h"
 
 #if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)
 #include "hd44780.h"
@@ -240,12 +241,20 @@ static int16_t    speed;                // local variable for speed. -1000 to 10
 #endif
 
 static uint32_t    buzzerTimer_prev = 0;
+static uint32_t    armingBeepDeadline = 0;   // keep the async arming beep for a while
+static uint32_t    focMaxTick = 0;           // 1 s window for the FOC duration maximum
 #ifndef DISABLE_INACTIVITY_TIMEOUT
 static uint32_t    inactivity_timeout_counter;
 #endif
 static MultipleTap MultipleTapBrake;    // define multiple tap functionality for the Brake pedal
 
 static uint16_t rate = RATE; // Adjustable rate to support multiple drive modes on startup
+
+#ifndef VARIANT_TRANSPOTTER
+/* Motor arming state machine (see control_safety.c). It only allows the
+ * motors to run after valid data AND a confirmed neutral command. */
+static ControlSafety motorSafety;
+#endif
 
 #ifdef VARIANT_TRANSPOTTER
   #ifdef SUPPORT_LCD
@@ -269,6 +278,7 @@ static uint16_t rate = RATE; // Adjustable rate to support multiple drive modes 
 int main(void) {
 
   HAL_Init();
+  readResetReason();        // capture and clear the reset cause before anything else
   __HAL_RCC_AFIO_CLK_ENABLE();
   HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_4);
   /* System interrupt init*/
@@ -289,6 +299,11 @@ int main(void) {
 
   SystemClock_Config();
 
+  /* Enable the DWT cycle counter (used to measure the FOC interrupt duration) */
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->CYCCNT = 0;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
   MX_IWDG_Init();             // Independent watchdog: reset the board if the firmware hangs
 
   HAL_Delay(STARTUP_DELAY_MS); // Wait to prevent spurious power-on when MCU is briefly back-powered (e.g. via UART). If the supply disappears, the MCU will simply lose power and not latch on.
@@ -305,6 +320,11 @@ int main(void) {
   #endif
   Input_Lim_Init();   // Input Limitations Init
   Input_Init();       // Input Init
+
+  #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+  printf("Firmware %u.%u.%u (%s), reset reason: 0x%04X\r\n",
+         FW_VERSION_MAJOR, FW_VERSION_MINOR, FW_VERSION_PATCH, GIT_COMMIT, resetReason);
+  #endif
 
   HAL_ADC_Start(&hadc1);
   HAL_ADC_Start(&hadc2);
@@ -352,38 +372,75 @@ int main(void) {
     // Wait until triggers are released. Exit if timeout elapses (to unblock if the inputs are not calibrated)
     int iTimeout = 0;
     while((adc_buffer.l_rx2 + adc_buffer.l_tx2) >= (input1[0].min + input2[0].min) && iTimeout++ < 300) {
+      iwdgRefresh();
       HAL_Delay(10);
     }
   #endif
 
+  #ifndef VARIANT_TRANSPOTTER
+  ControlSafety_Init(&motorSafety);
+  #endif
+  lastMainLoopTick = lastValidCommandTick = HAL_GetTick();
   while(1) {
     iwdgRefresh();                      // reload the watchdog in every pass of the main loop
 
     // Process USART Rx data in the main loop (the IDLE ISR only flags it)
     #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    if (usart2_rx_error)   { usart2_rx_recover(); }
     if (usart2_rx_pending) { usart2_rx_pending = 0; usart2_rx_check(); }
     #endif
     #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    if (usart3_rx_error)   { usart3_rx_recover(); }
     if (usart3_rx_pending) { usart3_rx_pending = 0; usart3_rx_check(); }
     #endif
 
     if (buzzerTimer - buzzerTimer_prev > 16*DELAY_IN_MAIN_LOOP) {   // 1 ms = 16 ticks buzzerTimer
 
+    lastMainLoopTick = HAL_GetTick();     // main loop is alive: checked by the FOC interrupt
     readCommand();                        // Read Command: input1[inIdx].cmd, input2[inIdx].cmd
     calcAvgSpeed();                       // Calculate average measured speed: speedAvg, speedAvgAbs
 
     #ifndef VARIANT_TRANSPOTTER
-      // ####### MOTOR ENABLING: Only if the initial input is very small (for SAFETY) #######
-      if (enable == 0 && !rtY_Left.z_errCode && !rtY_Right.z_errCode && 
-          ABS(input1[inIdx].cmd) < 50 && ABS(input2[inIdx].cmd) < 50){
-        beepShort(6);                     // make 2 beeps indicating the motor enable
-        beepShort(4); HAL_Delay(100);
-        steerFixdt = speedFixdt = 0;      // reset filters
-        enable = 1;                       // enable motors
+      // ####### MOTOR ARMING: delegated to the control_safety state machine #######
+      uint8_t inputTimeout = timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen;
+      uint8_t cmdStale     = ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS);
+      uint8_t errCode      = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 1 : 0;
+
+      /* Do not keep a neutral confirmation from before a gap / error / button press */
+      if (cmdStale || inputTimeout || errCode || buttonInhibit) {
+        resetNeutralConfirmation();
+      }
+
+      ControlSafetyInput safeIn;
+      safeIn.nowMs          = HAL_GetTick();
+      safeIn.inputValid     = !inputTimeout;
+      safeIn.commandFresh   = !cmdStale;
+      safeIn.errCode        = errCode;
+      safeIn.buttonInhibit  = buttonInhibit;
+      safeIn.timeoutLatched = controlTimeoutLatched;
+      safeIn.motorEnabled   = enable;
+      safeIn.neutralFrames  = consecutiveNeutralFrames;
+      safeIn.neutralStartMs = neutralStartTick;
+
+      ControlSafetyOutput safeOut = ControlSafety_Update(&motorSafety, &safeIn);
+      controlState = (uint8_t)safeOut.state;
+
+      if (safeOut.rearmed) {
+        controlTimeoutLatched = 0;        // re-armed after neutral
+        /* Reset the whole command chain and set the outputs atomically
+         * BEFORE enabling the motors. */
+        steerRateFixdt = 0;
+        speedRateFixdt = 0;
+        steerFixdt     = 0;
+        speedFixdt     = 0;
+        setMotorCommands(0, 0);
+        beepCount(2, 4, 1);                // async 2 beeps, played by the FOC buzzer
+        armingBeepDeadline = HAL_GetTick() + 700;
         #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("-- Motors enabled --\r\n");
         #endif
       }
+      enable = safeOut.armed;
 
       // ####### VARIANT_HOVERCAR #######
       #if defined(VARIANT_HOVERCAR) || defined(VARIANT_SKATEBOARD) || defined(ELECTRIC_BRAKE_ENABLE)
@@ -465,24 +522,42 @@ int main(void) {
         cmdR = speed;
       #else 
         // ####### MIXER #######
-        mixerFcn(speed << 4, steer << 4, &cmdR, &cmdL);   // This function implements the equations above
+        mixerFcn((int16_t)((int32_t)speed * 16), (int16_t)((int32_t)steer * 16), &cmdR, &cmdL);   // This function implements the equations above
       #endif
 
 
       // ####### SET OUTPUTS (if the target change is less than +/- 100) #######
+      int16_t outR, outL;
       #ifdef INVERT_R_DIRECTION
-        pwmr = cmdR;
+        outR = cmdR;
       #else
-        pwmr = -cmdR;
+        outR = -cmdR;
       #endif
       #ifdef INVERT_L_DIRECTION
-        pwml = -cmdL;
+        outL = -cmdL;
       #else
-        pwml = cmdL;
+        outL = cmdL;
       #endif
+      setMotorCommands(outL, outR);
     #endif
 
     #ifdef VARIANT_TRANSPOTTER
+      /* Emergency control timeout: the analog input is sampled continuously,
+       * so re-arm after 1 s of zero output instead of waiting for a packet. */
+      static uint32_t latchClearTick = 0;
+      if (controlTimeoutLatched) {
+        enable = 0;
+        setMotorCommands(0, 0);
+        if (latchClearTick == 0) {
+          latchClearTick = HAL_GetTick();
+        } else if (HAL_GetTick() - latchClearTick >= 1000) {
+          controlTimeoutLatched = 0;
+          latchClearTick = 0;
+        }
+      } else {
+        latchClearTick = 0;
+      }
+
       distance    = CLAMP(input1[inIdx].cmd - 180, 0, 4095);
       steering    = ((int32_t)input2[inIdx].cmd - 2048) * 1000 / 2048;          // [-1000, 1000]
       int32_t distanceTarget = (int32_t)setDistance * 1345 / 100;               // setDistance is in cm
@@ -495,20 +570,22 @@ int main(void) {
         int32_t clampR  = CLAMP((int32_t)distanceErr - rotTerm, -850, 850);
         cmdL = (int16_t)((cmdL * 4 - clampL) / 5);
         cmdR = (int16_t)((cmdR * 4 - clampR) / 5);
-        if (distanceErr > 0) {
+        if (distanceErr > 0 && !buttonInhibit && !controlTimeoutLatched) {
           enable = 1;
         }
         if (distanceErr > -300) {
+          int16_t tpR, tpL;
           #ifdef INVERT_R_DIRECTION
-            pwmr = cmdR;
+            tpR = cmdR;
           #else
-            pwmr = -cmdR;
+            tpR = -cmdR;
           #endif
           #ifdef INVERT_L_DIRECTION
-            pwml = -cmdL;
+            tpL = -cmdL;
           #else
-            pwml = cmdL;
+            tpL = cmdL;
           #endif
+          setMotorCommands(tpL, tpR);
 
           if (checkRemote) {
             if (!HAL_GPIO_ReadPin(LED_PORT, LED_PIN)) {
@@ -525,8 +602,7 @@ int main(void) {
       }
 
       if (timeoutFlgGen) {
-        pwml = 0;
-        pwmr = 0;
+        setMotorCommands(0, 0);
         enable = 0;
         nunchuk_connected = 0;
         /* Update the LCD at most once per second, without blocking the main loop */
@@ -582,6 +658,10 @@ int main(void) {
           }
         }
       #endif
+      if (buttonInhibit || controlTimeoutLatched) {   // never drive during a button sequence or an emergency timeout
+        setMotorCommands(0, 0);
+        enable = 0;
+      }
       transpotter_counter++;
     #endif
 
@@ -684,7 +764,7 @@ int main(void) {
     } else if (BEEPS_BACKWARD && (((cmdR < -50 || cmdL < -50) && speedAvg < 0) || MultipleTapBrake.b_multipleTap)) { // 1 beep fast (high pitch): Backward spinning motors
       beepCount(0, 5, 1);
       backwardDrive = 1;
-    } else {  // do not beep
+    } else if (HAL_GetTick() >= armingBeepDeadline) {  // do not beep (unless the arming beep is still playing)
       beepCount(0, 0, 0);
       backwardDrive = 0;
     }
@@ -714,6 +794,18 @@ int main(void) {
     #endif
 
 
+    /* FOC duration diagnostic: maximum over a 1 s window */
+    if (HAL_GetTick() - focMaxTick >= 1000) {
+      focMaxTick = HAL_GetTick();
+      __disable_irq();                      // atomic snapshot/reset of the ISR maximum
+      uint32_t maxCyc  = focMaxCycles;
+      uint32_t peakCyc = focPeakCycles;
+      focMaxCycles = 0;
+      __enable_irq();
+      focMaxUs  = (uint16_t)(maxCyc  / (SystemCoreClock / 1000000U));
+      focPeakUs = (uint16_t)(peakCyc / (SystemCoreClock / 1000000U));
+    }
+
     // HAL_GPIO_TogglePin(LED_PORT, LED_PIN);                 // This is to measure the main() loop duration with an oscilloscope connected to LED_PIN
     // Update states
     inIdx_prev = inIdx;
@@ -726,8 +818,10 @@ int main(void) {
 
 // ===========================================================
 /** Independent watchdog configuration
- * Timeout ~26 s (LSI 40 kHz / 256, reload 4095). It is refreshed in the main
- * loop and during the long blocking operations (calibration, poweroff, ...).
+ * Timeout ~6.5 s (LSI 40 kHz / 64, reload 4095; ~4.4 s worst case with the
+ * LSI tolerance). It is refreshed in the main loop and during the long
+ * blocking operations (calibration, poweroff, ...). A FOC interrupt hung
+ * inside its handler cannot be preempted, so the watchdog is its only recovery.
  */
 void iwdgRefresh(void) {
   HAL_IWDG_Refresh(&hiwdg);
@@ -736,7 +830,7 @@ void iwdgRefresh(void) {
 static void MX_IWDG_Init(void) {
   __HAL_DBGMCU_FREEZE_IWDG();                  // stop counting when the core is halted by the debugger
   hiwdg.Instance       = IWDG;
-  hiwdg.Init.Prescaler = IWDG_PRESCALER_256;
+  hiwdg.Init.Prescaler = IWDG_PRESCALER_64;
   hiwdg.Init.Reload    = 4095;
   HAL_IWDG_Init(&hiwdg);
 }

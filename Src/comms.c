@@ -66,6 +66,14 @@ extern int16_t right_dc_curr;
 extern int16_t dc_curr;
 extern int16_t cmdL; 
 extern int16_t cmdR; 
+extern volatile uint32_t uartErrorCount;
+extern volatile uint32_t checksumErrorCount;
+extern volatile uint32_t uartDmaOverflowCount;
+extern volatile uint32_t uartDmaRestartCount;
+extern volatile uint32_t uartOverrunCount;
+extern volatile uint32_t uartFramingErrorCount;
+extern volatile uint32_t uartNoiseErrorCount;
+extern volatile uint32_t uartValidFrameCount;
 
 
 
@@ -142,6 +150,20 @@ const parameter_entry params[] = {
     {VARIABLE   ,"STR_COEF"           ,0       , NULL                        ,NULL                      ,0          ,STEER_COEFFICIENT ,0      ,0      ,0      ,0               ,10   ,14    ,NULL               ,"Steer Coefficient *10"},
     {VARIABLE   ,"BATV"               ,ADD_PARAM(batVoltageCalib)            ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Calibrated Battery voltage *100"},       
     {VARIABLE   ,"TEMP"               ,ADD_PARAM(board_temp_deg_c)           ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Calibrated Temperature °C *10"},       
+    {VARIABLE   ,"UART_ERR"           ,ADD_PARAM(uartErrorCount)            ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"UART hardware errors"},
+    {VARIABLE   ,"CRC_ERR"            ,ADD_PARAM(checksumErrorCount)        ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Checksum errors"},
+    {VARIABLE   ,"DMA_OVF"           ,ADD_PARAM(uartDmaOverflowCount)       ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Rx DMA buffer overruns"},
+    {VARIABLE   ,"DMA_RST"           ,ADD_PARAM(uartDmaRestartCount)        ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Rx DMA restarts"},
+    {VARIABLE   ,"ORE_ERR"           ,ADD_PARAM(uartOverrunCount)           ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"UART overrun errors"},
+    {VARIABLE   ,"FE_ERR"            ,ADD_PARAM(uartFramingErrorCount)      ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"UART framing errors"},
+    {VARIABLE   ,"NE_ERR"            ,ADD_PARAM(uartNoiseErrorCount)        ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"UART noise errors"},
+    {VARIABLE   ,"VALID_CMD"         ,ADD_PARAM(uartValidFrameCount)        ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Valid UART frames"},
+    {VARIABLE   ,"RESET"             ,ADD_PARAM(resetReason)               ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Last reset reason (bitmask)"},
+    {VARIABLE   ,"FOC_MAX_US"        ,ADD_PARAM(focMaxUs)                  ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Max FOC duration [us]"},
+    {VARIABLE   ,"FOC_PEAK_US"       ,ADD_PARAM(focPeakUs)                 ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Peak FOC duration [us]"},
+    {VARIABLE   ,"FOC_OVERRUN"       ,ADD_PARAM(focOverrunCount)           ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"FOC time budget overruns"},
+    {VARIABLE   ,"CTRL_STATE"        ,ADD_PARAM(controlState)              ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Arming state 0:wait 1:run 2:lost"},
+    {VARIABLE   ,"FW_VER"            ,0       , NULL                        ,NULL                      ,0          ,FW_VERSION        ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Firmware version"},
 
 };
 

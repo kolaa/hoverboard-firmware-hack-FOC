@@ -34,6 +34,23 @@
 #define POWEROFF_REASON_BUTTON       4
 #define POWEROFF_REASON_ERROR        5
 
+// Firmware version
+#define FW_VERSION_MAJOR  3
+#define FW_VERSION_MINOR  0
+#define FW_VERSION_PATCH  0
+#define FW_VERSION        ((uint32_t)((FW_VERSION_MAJOR << 16) | (FW_VERSION_MINOR << 8) | FW_VERSION_PATCH))
+#ifndef GIT_COMMIT
+#define GIT_COMMIT        "unknown"      // can be set with -DGIT_COMMIT=\"...\" at build time
+#endif
+
+// Last reset reason (bit mask)
+#define RESET_REASON_PIN          (1 << 0)
+#define RESET_REASON_POWER_ON     (1 << 1)
+#define RESET_REASON_SOFTWARE     (1 << 2)
+#define RESET_REASON_IWDG         (1 << 3)
+#define RESET_REASON_WWDG         (1 << 4)
+#define RESET_REASON_LOW_POWER    (1 << 5)
+
 #define LEFT_HALL_U_PIN GPIO_PIN_5
 #define LEFT_HALL_V_PIN GPIO_PIN_6
 #define LEFT_HALL_W_PIN GPIO_PIN_7

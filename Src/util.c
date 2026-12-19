@@ -27,6 +27,8 @@
 #include "config.h"
 #include "eeprom.h"
 #include "util.h"
+#include "frame_parser.h"
+#include "dma_ring.h"
 #include "BLDC_controller.h"
 #include "rtwtypes.h"
 #include "comms.h"
@@ -52,6 +54,8 @@ extern uint8_t buzzerFreq;              // global variable for the buzzer pitch.
 extern uint8_t buzzerPattern;           // global variable for the buzzer pattern. can be 1, 2, 3, 4, 5, 6, 7...
 
 extern uint8_t enable;                  // global variable for motor enable
+extern volatile int pwml;               // global variable for pwm left
+extern volatile int pwmr;               // global variable for pwm right
 
 extern uint8_t nunchuk_data[6];
 extern volatile uint32_t timeoutCntGen; // global counter for general timeout counter
@@ -103,6 +107,70 @@ int16_t  speedAvg;                      // average measured speed
 int16_t  speedAvgAbs;                   // average measured speed in absolute
 uint8_t  timeoutFlgADC    = 0;          // Timeout Flag for ADC Protection:    0 = OK, 1 = Problem detected (line disconnected or wrong ADC data)
 uint8_t  timeoutFlgSerial = 0;          // Timeout Flag for Rx Serial command: 0 = OK, 1 = Problem detected (line disconnected or wrong Rx data)
+volatile uint32_t lastMainLoopTick     = 0;  // main loop is alive
+volatile uint32_t lastValidCommandTick  = 0;  // last validated command received
+volatile uint32_t validCommandCounter   = 0;  // incremented for every validated command
+volatile uint8_t  controlTimeoutLatched = 0;  // control timeout occurred: neutral required to re-arm
+volatile uint8_t  buttonInhibit         = 0;  // power button sequence in progress
+
+volatile uint32_t uartErrorCount     = 0;  // UART hardware errors (ORE/FE/NE/PE, DMA)
+volatile uint32_t checksumErrorCount = 0;  // frames rejected because of a bad checksum
+volatile uint32_t uartDmaOverflowCount = 0; // circular DMA buffer overrun (data lost)
+volatile uint32_t uartDmaRestartCount  = 0; // Rx DMA restarts after an error
+volatile uint32_t uartOverrunCount     = 0;
+volatile uint32_t uartFramingErrorCount = 0;
+volatile uint32_t uartNoiseErrorCount  = 0;
+volatile uint32_t uartParityErrorCount = 0;
+volatile uint32_t uartValidFrameCount  = 0;
+volatile uint16_t resetReason          = 0;  // last MCU reset cause (bit mask)
+uint16_t          focMaxUs             = 0;  // max FOC interrupt duration in us (1 s window)
+uint16_t          focPeakUs            = 0;  // max FOC interrupt duration in us since boot
+uint8_t           controlState         = 0;  // arming state machine state
+
+/* Read and clear the MCU reset flags (call once at startup) */
+void readResetReason(void) {
+  uint16_t reason = 0;
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_PINRST))  reason |= RESET_REASON_PIN;
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_PORRST))  reason |= RESET_REASON_POWER_ON;
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_SFTRST))  reason |= RESET_REASON_SOFTWARE;
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_IWDGRST)) reason |= RESET_REASON_IWDG;
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_WWDGRST)) reason |= RESET_REASON_WWDG;
+  if (__HAL_RCC_GET_FLAG(RCC_FLAG_LPWRRST)) reason |= RESET_REASON_LOW_POWER;
+  __HAL_RCC_CLEAR_RESET_FLAGS();
+  resetReason = reason;
+}
+
+/* Note that a valid command was received (also increments the packet counter) */
+void noteValidCommand(void) {
+  lastValidCommandTick = HAL_GetTick();
+  validCommandCounter++;
+}
+
+/* Note a validated control frame together with its command values.
+ * Used to confirm a continuous neutral command: any non-neutral frame resets it. */
+volatile uint16_t consecutiveNeutralFrames = 0;
+volatile uint32_t neutralStartTick         = 0;
+
+void noteControlFrame(int16_t cmd1, int16_t cmd2) {
+  /* Can be called from the main loop and from capture ISRs: update atomically */
+  uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  noteValidCommand();
+  if (ABS(cmd1) < 50 && ABS(cmd2) < 50) {
+    if (consecutiveNeutralFrames == 0) neutralStartTick = HAL_GetTick();
+    if (consecutiveNeutralFrames < UINT16_MAX) consecutiveNeutralFrames++;
+  } else {
+    consecutiveNeutralFrames = 0;
+  }
+  if (!primask) __enable_irq();
+}
+
+void resetNeutralConfirmation(void) {
+  uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  consecutiveNeutralFrames = 0;
+  if (!primask) __enable_irq();
+}
 
 uint8_t  ctrlModReqRaw = CTRL_MOD_REQ;
 uint8_t  ctrlModReq    = CTRL_MOD_REQ;  // Final control mode request 
@@ -442,6 +510,15 @@ void UART_DisableRxErrors(UART_HandleTypeDef *huart)
 
 /* =========================== General Functions =========================== */
 
+/* Update both motor commands atomically: the FOC interrupt must not see a new
+ * command for one wheel together with the old command of the other wheel. */
+void setMotorCommands(int16_t left, int16_t right) {
+  __disable_irq();
+  pwml = left;
+  pwmr = right;
+  __enable_irq();
+}
+
 void poweronMelody(void) {
     buzzerCount = 0;  // prevent interraction with beep counter
     for (int i = 8; i >= 0; i--) {
@@ -539,8 +616,8 @@ void adcCalibLim(void) {
 
   readInputRaw();
   // Inititalization: MIN = a high value, MAX = a low value
-  int32_t  input1_fixdt = input1[inIdx].raw << 16;
-  int32_t  input2_fixdt = input2[inIdx].raw << 16;
+  int32_t  input1_fixdt = (int32_t)input1[inIdx].raw * 65536;
+  int32_t  input2_fixdt = (int32_t)input2[inIdx].raw * 65536;
   int16_t  INPUT1_MIN_temp = MAX_int16_T;
   int16_t  INPUT1_MID_temp = 0;
   int16_t  INPUT1_MAX_temp = MIN_int16_T;
@@ -651,8 +728,8 @@ void updateCurSpdLim(void) {
   printf("Torque and Speed limits update started...\r\n");
   #endif
 
-  int32_t  input1_fixdt = input1[inIdx].raw << 16;
-  int32_t  input2_fixdt = input2[inIdx].raw << 16;
+  int32_t  input1_fixdt = (int32_t)input1[inIdx].raw * 65536;
+  int32_t  input2_fixdt = (int32_t)input2[inIdx].raw * 65536;
   uint16_t cur_factor;    // fixdt(0,16,16)
   uint16_t spd_factor;    // fixdt(0,16,16)
   uint16_t cur_spd_timeout = 0;
@@ -669,8 +746,8 @@ void updateCurSpdLim(void) {
   // Calculate scaling factors (guard against invalid / equal min-max values)
   int32_t range1 = (int32_t)input1[inIdx].max - input1[inIdx].min;
   int32_t range2 = (int32_t)input2[inIdx].max - input2[inIdx].min;
-  int32_t factor1 = (range1 > 0) ? ((input1_fixdt - ((int32_t)input1[inIdx].min << 16)) / range1) : 0;
-  int32_t factor2 = (range2 > 0) ? ((input2_fixdt - ((int32_t)input2[inIdx].min << 16)) / range2) : 0;
+  int32_t factor1 = (range1 > 0) ? ((input1_fixdt - ((int32_t)input1[inIdx].min * 65536)) / range1) : 0;
+  int32_t factor2 = (range2 > 0) ? ((input2_fixdt - ((int32_t)input2[inIdx].min * 65536)) / range2) : 0;
   cur_factor = (uint16_t)CLAMP(factor1, 6553, 65535);    // ADC1, MIN_cur(10%) = 1.5 A
   spd_factor = (uint16_t)CLAMP(factor2, 3276, 65535);    // ADC2, MIN_spd(5%)  = 50 rpm
 
@@ -1105,6 +1182,20 @@ void readCommand(void) {
 
     handleTimeout();
 
+    /* Analog inputs are sampled by the main loop itself: refresh the
+     * valid-command timestamp when the ADC input is active and valid.
+     * Serial/PPM/PWM/Nunchuk update it when a valid frame arrives. */
+    uint8_t analogInputActive = 0;
+    #ifdef CONTROL_ADC
+      if (inIdx == CONTROL_ADC) analogInputActive = 1;
+    #endif
+    #ifdef VARIANT_TRANSPOTTER
+      analogInputActive = 1;            // gametrak is a direct ADC input
+    #endif
+    if (analogInputActive && !timeoutFlgADC && !timeoutFlgSerial && !timeoutFlgGen) {
+      noteControlFrame(input1[inIdx].cmd, input2[inIdx].cmd);
+    }
+
     #ifdef VARIANT_HOVERCAR
     if (inIdx == CONTROL_ADC) {
       brakePressed = (uint8_t)(input1[inIdx].cmd > 50);
@@ -1126,136 +1217,288 @@ void readCommand(void) {
 
 
 /*
+ * USART Rx handling
+ * - the DMA transfers the received bytes into a circular buffer
+ * - the IDLE interrupt only raises a pending flag
+ * - the main loop feeds the new bytes into a streaming frame parser, so
+ *   partial frames and several frames per pass are handled correctly
+ */
+#if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+static DmaRingReader usart2_ring = {0};          // absolute read position in the DMA buffer
+static volatile uint32_t usart2_dma_wraps = 0;   // completed DMA buffer turns
+volatile uint8_t usart2_rx_error = 0;
+  #if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+  static FrameParser usart2_parser;
+  static uint8_t     usart2_parser_ready = 0;
+  #endif
+#endif
+#if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+static DmaRingReader usart3_ring = {0};          // absolute read position in the DMA buffer
+static volatile uint32_t usart3_dma_wraps = 0;   // completed DMA buffer turns
+volatile uint8_t usart3_rx_error = 0;
+  #if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+  static FrameParser usart3_parser;
+  static uint8_t     usart3_parser_ready = 0;
+  #endif
+#endif
+
+#if defined(CONTROL_SERIAL_USART2) || defined(CONTROL_SERIAL_USART3)
+/* Feed received bytes to the control frame parser */
+static void usartFeedCommand(FrameParser *parser, const uint8_t *data, uint32_t len, uint8_t usart_idx) {
+  for (uint32_t i = 0; i < len; i++) {
+    if (!FrameParser_Feed(parser, data[i])) continue;
+    uint8_t accepted = 0;
+    while (!accepted) {
+      #if defined(CONTROL_SERIAL_USART2)
+      if (usart_idx == 2) {
+        memcpy(&commandL_raw, parser->buf, commandL_len);
+        accepted = usart_process_command(&commandL_raw, &commandL, 2);
+      }
+      #endif
+      #if defined(CONTROL_SERIAL_USART3)
+      if (usart_idx == 3) {
+        memcpy(&commandR_raw, parser->buf, commandR_len);
+        accepted = usart_process_command(&commandR_raw, &commandR, 3);
+      }
+      #endif
+      /* Rejected frame: look for a new frame start inside it */
+      if (!accepted && !FrameParser_Reject(parser)) break;
+    }
+  }
+}
+#endif
+
+#if defined(SIDEBOARD_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART3)
+/* Feed received bytes to the sideboard frame parser */
+static void usartFeedSideboard(FrameParser *parser, const uint8_t *data, uint32_t len, uint8_t usart_idx) {
+  for (uint32_t i = 0; i < len; i++) {
+    if (!FrameParser_Feed(parser, data[i])) continue;
+    uint8_t accepted = 0;
+    while (!accepted) {
+      #if defined(SIDEBOARD_SERIAL_USART2)
+      if (usart_idx == 2) {
+        memcpy(&Sideboard_L_raw, parser->buf, Sideboard_L_len);
+        accepted = usart_process_sideboard(&Sideboard_L_raw, &Sideboard_L, 2);
+      }
+      #endif
+      #if defined(SIDEBOARD_SERIAL_USART3)
+      if (usart_idx == 3) {
+        memcpy(&Sideboard_R_raw, parser->buf, Sideboard_R_len);
+        accepted = usart_process_sideboard(&Sideboard_R_raw, &Sideboard_R, 3);
+      }
+      #endif
+      /* Rejected frame: look for a new frame start inside it */
+      if (!accepted && !FrameParser_Reject(parser)) break;
+    }
+  }
+}
+#endif
+
+/* (Re)initialize the USART parsers after an error */
+#if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+static void usart2_parserSetup(void) {
+  #if defined(CONTROL_SERIAL_USART2)
+    #ifdef CONTROL_IBUS
+    FrameParser_Init(&usart2_parser, IBUS_LENGTH, IBUS_COMMAND, commandL_len);
+    #else
+    FrameParser_Init(&usart2_parser, (uint8_t)SERIAL_START_FRAME, (uint8_t)(SERIAL_START_FRAME >> 8), commandL_len);
+    #endif
+  #else
+    FrameParser_Init(&usart2_parser, (uint8_t)SERIAL_START_FRAME, (uint8_t)(SERIAL_START_FRAME >> 8), Sideboard_L_len);
+  #endif
+  usart2_parser_ready = 1;
+}
+#endif
+
+#if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+static void usart3_parserSetup(void) {
+  #if defined(CONTROL_SERIAL_USART3)
+    #ifdef CONTROL_IBUS
+    FrameParser_Init(&usart3_parser, IBUS_LENGTH, IBUS_COMMAND, commandR_len);
+    #else
+    FrameParser_Init(&usart3_parser, (uint8_t)SERIAL_START_FRAME, (uint8_t)(SERIAL_START_FRAME >> 8), commandR_len);
+    #endif
+  #else
+    FrameParser_Init(&usart3_parser, (uint8_t)SERIAL_START_FRAME, (uint8_t)(SERIAL_START_FRAME >> 8), Sideboard_R_len);
+  #endif
+  usart3_parser_ready = 1;
+}
+#endif
+
+/* Restart the USART Rx DMA after a UART/DMA error (called from the main loop) */
+#if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+void usart2_rx_recover(void) {
+  usart2_rx_error = 0;
+  uartDmaRestartCount++;
+  __HAL_UART_CLEAR_PEFLAG(&huart2);
+  (void)HAL_UART_AbortReceive(&huart2);
+  usart2_ring.readAbs = 0;
+  usart2_dma_wraps    = 0;
+  #if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+  usart2_parserSetup();
+  #endif
+  if (HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, rx_buffer_L_len) == HAL_OK) {
+    UART_DisableRxErrors(&huart2);
+  } else {
+    usart2_rx_error = 1;                 // retry in the next main loop
+  }
+}
+#endif
+
+#if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+void usart3_rx_recover(void) {
+  usart3_rx_error = 0;
+  uartDmaRestartCount++;
+  __HAL_UART_CLEAR_PEFLAG(&huart3);
+  (void)HAL_UART_AbortReceive(&huart3);
+  usart3_ring.readAbs = 0;
+  usart3_dma_wraps    = 0;
+  #if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+  usart3_parserSetup();
+  #endif
+  if (HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, rx_buffer_R_len) == HAL_OK) {
+    UART_DisableRxErrors(&huart3);
+  } else {
+    usart3_rx_error = 1;                 // retry in the next main loop
+  }
+}
+#endif
+
+/* DMA half/full transfer of the Rx circular buffer: process the data even if
+ * no IDLE event occurs. A full transfer also increments the wrap counter used
+ * to build the absolute DMA write position. */
+static void usartDmaRxEvent(UART_HandleTypeDef *huart, uint8_t fullTransfer) {
+  if (huart->Instance == USART2) {
+    #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    if (fullTransfer) usart2_dma_wraps++;
+    usart2_rx_pending = 1;
+    #endif
+  } else if (huart->Instance == USART3) {
+    #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    if (fullTransfer) usart3_dma_wraps++;
+    usart3_rx_pending = 1;
+    #endif
+  }
+}
+
+void HAL_UART_RxHalfCpltCallback(UART_HandleTypeDef *huart) { usartDmaRxEvent(huart, 0); }
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)      { usartDmaRxEvent(huart, 1); }
+
+/* Called by the HAL on UART errors (ORE/FE/NE/PE, DMA). The HAL may have
+ * stopped the Rx DMA: flag it so the main loop can restart it. */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
+  uartErrorCount++;
+  if (huart->ErrorCode & HAL_UART_ERROR_ORE) uartOverrunCount++;
+  if (huart->ErrorCode & HAL_UART_ERROR_FE)  uartFramingErrorCount++;
+  if (huart->ErrorCode & HAL_UART_ERROR_NE)  uartNoiseErrorCount++;
+  if (huart->ErrorCode & HAL_UART_ERROR_PE)  uartParityErrorCount++;
+  if (huart->Instance == USART2) {
+    #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    usart2_rx_error = 1;
+    #endif
+  } else if (huart->Instance == USART3) {
+    #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    usart3_rx_error = 1;
+    #endif
+  }
+}
+
+
+/*
  * Check for new data received on USART2 with DMA: refactored function from https://github.com/MaJerle/stm32-usart-uart-dma-rx-tx
- * - this function is called for every USART IDLE line detection, in the USART interrupt handler
+ * - this function is called from the main loop (pending flag raised by the IDLE interrupt)
  */
 void usart2_rx_check(void)
 {
-  #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)  
-  static uint32_t old_pos;
-  uint32_t pos;
-  pos = rx_buffer_L_len - __HAL_DMA_GET_COUNTER(huart2.hdmarx);         // Calculate current position in buffer
+  #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+  /* Consistent snapshot of the absolute DMA write position */
+  uint32_t wraps   = usart2_dma_wraps;
+  uint32_t counter = __HAL_DMA_GET_COUNTER(huart2.hdmarx);
+  if (wraps != usart2_dma_wraps) {                                      // a wrap happened while reading
+    counter = __HAL_DMA_GET_COUNTER(huart2.hdmarx);
+    wraps   = usart2_dma_wraps;
+  }
+  uint32_t writeAbs = DmaRing_WritePos(wraps, counter, rx_buffer_L_len);
+  uint32_t start    = usart2_ring.readAbs % rx_buffer_L_len;
+  uint8_t  overflow;
+  uint32_t n = DmaRing_NewData(&usart2_ring, writeAbs, rx_buffer_L_len, &overflow);
+
+  #if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+  if (!usart2_parser_ready) {
+    usart2_parserSetup();
+  }
   #endif
 
-  #if defined(DEBUG_SERIAL_USART2)
-  if (pos != old_pos) {                                                 // Check change in received data
-    if (pos > old_pos) {                                                // "Linear" buffer mode: check if current position is over previous one
-      usart_process_debug(&rx_buffer_L[old_pos], pos - old_pos);        // Process data
-    } else {                                                            // "Overflow" buffer mode
-      usart_process_debug(&rx_buffer_L[old_pos], rx_buffer_L_len - old_pos);        // Process data
-      usart_process_debug(&rx_buffer_L[0], pos);        // Process data
-    }
+  if (overflow) {                                                      // more than a full buffer lost
+    uartDmaOverflowCount++;
+    resetNeutralConfirmation();                                        // the lost commands are unknown
+    #if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    FrameParser_Reset(&usart2_parser);
+    #endif
   }
-  #endif // DEBUG_SERIAL_USART2
 
-  #ifdef CONTROL_SERIAL_USART2
-  uint8_t *ptr;	
-  if (pos != old_pos) {                                                 // Check change in received data
-    ptr = (uint8_t *)&commandL_raw;                                     // Initialize the pointer with command_raw address
-    if (pos > old_pos && (pos - old_pos) == commandL_len) {             // "Linear" buffer mode: check if current position is over previous one AND data length equals expected length
-      memcpy(ptr, &rx_buffer_L[old_pos], commandL_len);                 // Copy data. This is possible only if command_raw is contiguous! (meaning all the structure members have the same size)
-      usart_process_command(&commandL_raw, &commandL, 2);               // Process data
-    } else if ((rx_buffer_L_len - old_pos + pos) == commandL_len) {     // "Overflow" buffer mode: check if data length equals expected length
-      memcpy(ptr, &rx_buffer_L[old_pos], rx_buffer_L_len - old_pos);    // First copy data from the end of buffer
-      if (pos > 0) {                                                    // Check and continue with beginning of buffer
-        ptr += rx_buffer_L_len - old_pos;                               // Move to correct position in command_raw
-        memcpy(ptr, &rx_buffer_L[0], pos);                              // Copy remaining data
-      }
-      usart_process_command(&commandL_raw, &commandL, 2);               // Process data
-    }
+  if (n > 0) {
+    uint32_t first = MIN(n, rx_buffer_L_len - start);                   // bytes until the end of the ring
+    #if defined(DEBUG_SERIAL_USART2)
+    usart_process_debug(&rx_buffer_L[start], first);
+    if (n > first) usart_process_debug(&rx_buffer_L[0], n - first);
+    #elif defined(CONTROL_SERIAL_USART2)
+    usartFeedCommand(&usart2_parser, &rx_buffer_L[start], first, 2);
+    if (n > first) usartFeedCommand(&usart2_parser, &rx_buffer_L[0], n - first, 2);
+    #elif defined(SIDEBOARD_SERIAL_USART2)
+    usartFeedSideboard(&usart2_parser, &rx_buffer_L[start], first, 2);
+    if (n > first) usartFeedSideboard(&usart2_parser, &rx_buffer_L[0], n - first, 2);
+    #endif
   }
-  #endif // CONTROL_SERIAL_USART2
-
-  #ifdef SIDEBOARD_SERIAL_USART2
-  uint8_t *ptr;	
-  if (pos != old_pos) {                                                 // Check change in received data
-    ptr = (uint8_t *)&Sideboard_L_raw;                                  // Initialize the pointer with Sideboard_raw address
-    if (pos > old_pos && (pos - old_pos) == Sideboard_L_len) {          // "Linear" buffer mode: check if current position is over previous one AND data length equals expected length
-      memcpy(ptr, &rx_buffer_L[old_pos], Sideboard_L_len);              // Copy data. This is possible only if Sideboard_raw is contiguous! (meaning all the structure members have the same size)
-      usart_process_sideboard(&Sideboard_L_raw, &Sideboard_L, 2);       // Process data
-    } else if ((rx_buffer_L_len - old_pos + pos) == Sideboard_L_len) {  // "Overflow" buffer mode: check if data length equals expected length
-      memcpy(ptr, &rx_buffer_L[old_pos], rx_buffer_L_len - old_pos);    // First copy data from the end of buffer
-      if (pos > 0) {                                                    // Check and continue with beginning of buffer
-        ptr += rx_buffer_L_len - old_pos;                               // Move to correct position in Sideboard_raw
-        memcpy(ptr, &rx_buffer_L[0], pos);                              // Copy remaining data
-      }
-      usart_process_sideboard(&Sideboard_L_raw, &Sideboard_L, 2);       // Process data
-    }
-  }
-  #endif // SIDEBOARD_SERIAL_USART2
-
-  #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
-  old_pos = pos;                                                        // Update old position
-  if (old_pos == rx_buffer_L_len) {                                     // Check and manually update if we reached end of buffer
-    old_pos = 0;
-  }
-	#endif
+  #endif
 }
 
 
 /*
  * Check for new data received on USART3 with DMA: refactored function from https://github.com/MaJerle/stm32-usart-uart-dma-rx-tx
- * - this function is called for every USART IDLE line detection, in the USART interrupt handler
+ * - this function is called from the main loop (pending flag raised by the IDLE interrupt)
  */
 void usart3_rx_check(void)
 {
   #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
-  static uint32_t old_pos;
-  uint32_t pos;  
-  pos = rx_buffer_R_len - __HAL_DMA_GET_COUNTER(huart3.hdmarx);         // Calculate current position in buffer
+  /* Consistent snapshot of the absolute DMA write position */
+  uint32_t wraps   = usart3_dma_wraps;
+  uint32_t counter = __HAL_DMA_GET_COUNTER(huart3.hdmarx);
+  if (wraps != usart3_dma_wraps) {                                      // a wrap happened while reading
+    counter = __HAL_DMA_GET_COUNTER(huart3.hdmarx);
+    wraps   = usart3_dma_wraps;
+  }
+  uint32_t writeAbs = DmaRing_WritePos(wraps, counter, rx_buffer_R_len);
+  uint32_t start    = usart3_ring.readAbs % rx_buffer_R_len;
+  uint8_t  overflow;
+  uint32_t n = DmaRing_NewData(&usart3_ring, writeAbs, rx_buffer_R_len, &overflow);
+
+  #if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+  if (!usart3_parser_ready) {
+    usart3_parserSetup();
+  }
   #endif
 
-  #if defined(DEBUG_SERIAL_USART3)
-  if (pos != old_pos) {                                                 // Check change in received data
-    if (pos > old_pos) {                                                // "Linear" buffer mode: check if current position is over previous one
-      usart_process_debug(&rx_buffer_R[old_pos], pos - old_pos);        // Process data
-    } else {                                                            // "Overflow" buffer mode
-      usart_process_debug(&rx_buffer_R[old_pos], rx_buffer_R_len - old_pos);        // Process data
-      usart_process_debug(&rx_buffer_R[0], pos);                                     // Process data
-    }
+  if (overflow) {                                                      // more than a full buffer lost
+    uartDmaOverflowCount++;
+    resetNeutralConfirmation();                                        // the lost commands are unknown
+    #if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    FrameParser_Reset(&usart3_parser);
+    #endif
   }
-  #endif // DEBUG_SERIAL_USART3
 
-  #ifdef CONTROL_SERIAL_USART3
-  uint8_t *ptr;
-  if (pos != old_pos) {                                                 // Check change in received data
-    ptr = (uint8_t *)&commandR_raw;                                     // Initialize the pointer with command_raw address
-    if (pos > old_pos && (pos - old_pos) == commandR_len) {             // "Linear" buffer mode: check if current position is over previous one AND data length equals expected length
-      memcpy(ptr, &rx_buffer_R[old_pos], commandR_len);                 // Copy data. This is possible only if command_raw is contiguous! (meaning all the structure members have the same size)
-      usart_process_command(&commandR_raw, &commandR, 3);               // Process data
-    } else if ((rx_buffer_R_len - old_pos + pos) == commandR_len) {     // "Overflow" buffer mode: check if data length equals expected length
-      memcpy(ptr, &rx_buffer_R[old_pos], rx_buffer_R_len - old_pos);    // First copy data from the end of buffer
-      if (pos > 0) {                                                    // Check and continue with beginning of buffer
-        ptr += rx_buffer_R_len - old_pos;                               // Move to correct position in command_raw
-        memcpy(ptr, &rx_buffer_R[0], pos);                              // Copy remaining data
-      }
-      usart_process_command(&commandR_raw, &commandR, 3);               // Process data
-    }
-  }
-  #endif // CONTROL_SERIAL_USART3
-
-  #ifdef SIDEBOARD_SERIAL_USART3
-  uint8_t *ptr;
-  if (pos != old_pos) {                                                 // Check change in received data
-    ptr = (uint8_t *)&Sideboard_R_raw;                                  // Initialize the pointer with Sideboard_raw address
-    if (pos > old_pos && (pos - old_pos) == Sideboard_R_len) {          // "Linear" buffer mode: check if current position is over previous one AND data length equals expected length
-      memcpy(ptr, &rx_buffer_R[old_pos], Sideboard_R_len);              // Copy data. This is possible only if Sideboard_raw is contiguous! (meaning all the structure members have the same size)
-      usart_process_sideboard(&Sideboard_R_raw, &Sideboard_R, 3);       // Process data
-    } else if ((rx_buffer_R_len - old_pos + pos) == Sideboard_R_len) {  // "Overflow" buffer mode: check if data length equals expected length
-      memcpy(ptr, &rx_buffer_R[old_pos], rx_buffer_R_len - old_pos);    // First copy data from the end of buffer
-      if (pos > 0) {                                                    // Check and continue with beginning of buffer
-        ptr += rx_buffer_R_len - old_pos;                               // Move to correct position in Sideboard_raw
-        memcpy(ptr, &rx_buffer_R[0], pos);                              // Copy remaining data
-      }
-      usart_process_sideboard(&Sideboard_R_raw, &Sideboard_R, 3);       // Process data
-    }
-  }
-  #endif // SIDEBOARD_SERIAL_USART3
-
-  #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
-  old_pos = pos;                                                        // Update old position
-  if (old_pos == rx_buffer_R_len) {                                     // Check and manually update if we reached end of buffer
-    old_pos = 0;
+  if (n > 0) {
+    uint32_t first = MIN(n, rx_buffer_R_len - start);                   // bytes until the end of the ring
+    #if defined(DEBUG_SERIAL_USART3)
+    usart_process_debug(&rx_buffer_R[start], first);
+    if (n > first) usart_process_debug(&rx_buffer_R[0], n - first);
+    #elif defined(CONTROL_SERIAL_USART3)
+    usartFeedCommand(&usart3_parser, &rx_buffer_R[start], first, 3);
+    if (n > first) usartFeedCommand(&usart3_parser, &rx_buffer_R[0], n - first, 3);
+    #elif defined(SIDEBOARD_SERIAL_USART3)
+    usartFeedSideboard(&usart3_parser, &rx_buffer_R[start], first, 3);
+    if (n > first) usartFeedSideboard(&usart3_parser, &rx_buffer_R[0], n - first, 3);
+    #endif
   }
   #endif
 }
@@ -1307,7 +1550,7 @@ void usart_process_debug(uint8_t *userCommand, uint32_t len)
  * - if the command_in data is valid (correct START_FRAME and checksum) copy the command_in to command_out
  */
 #if defined(CONTROL_SERIAL_USART2) || defined(CONTROL_SERIAL_USART3)
-void usart_process_command(SerialCommand *command_in, SerialCommand *command_out, uint8_t usart_idx)
+uint8_t usart_process_command(SerialCommand *command_in, SerialCommand *command_out, uint8_t usart_idx)
 {
   #ifdef CONTROL_IBUS
     uint16_t ibus_chksum;
@@ -1318,6 +1561,11 @@ void usart_process_command(SerialCommand *command_in, SerialCommand *command_out
       }
       if (ibus_chksum == (uint16_t)((command_in->checksumh << 8) + command_in->checksuml)) {
         *command_out = *command_in;
+        {
+          int16_t ibus1 = (int16_t)(((uint16_t)command_in->channels[0] | ((uint16_t)command_in->channels[1] << 8)) - 1500) * 2;
+          int16_t ibus2 = (int16_t)(((uint16_t)command_in->channels[2] | ((uint16_t)command_in->channels[3] << 8)) - 1500) * 2;
+          noteControlFrame(ibus1, ibus2);
+        }
         if (usart_idx == 2) {             // Sideboard USART2
           #ifdef CONTROL_SERIAL_USART2
           timeoutFlgSerial_L = 0;         // Clear timeout flag
@@ -1329,6 +1577,10 @@ void usart_process_command(SerialCommand *command_in, SerialCommand *command_out
           timeoutCntSerial_R = 0;         // Reset timeout counter
           #endif
         }
+        uartValidFrameCount++;
+        return 1;
+      } else {
+        checksumErrorCount++;
       }
     }
   #else
@@ -1337,6 +1589,7 @@ void usart_process_command(SerialCommand *command_in, SerialCommand *command_out
     checksum = (uint16_t)(command_in->start ^ command_in->steer ^ command_in->speed);
     if (command_in->checksum == checksum) {
       *command_out = *command_in;
+      noteControlFrame(command_in->steer, command_in->speed);
       if (usart_idx == 2) {             // Sideboard USART2
         #ifdef CONTROL_SERIAL_USART2
         timeoutFlgSerial_L = 0;         // Clear timeout flag
@@ -1348,9 +1601,14 @@ void usart_process_command(SerialCommand *command_in, SerialCommand *command_out
         timeoutCntSerial_R = 0;         // Reset timeout counter
         #endif
       }
+      uartValidFrameCount++;
+      return 1;
+    } else {
+      checksumErrorCount++;
     }
   }
   #endif
+  return 0;
 }
 #endif
 
@@ -1359,13 +1617,14 @@ void usart_process_command(SerialCommand *command_in, SerialCommand *command_out
  * - if the Sideboard_in data is valid (correct START_FRAME and checksum) copy the Sideboard_in to Sideboard_out
  */
 #if defined(SIDEBOARD_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART3)
-void usart_process_sideboard(SerialSideboard *Sideboard_in, SerialSideboard *Sideboard_out, uint8_t usart_idx)
+uint8_t usart_process_sideboard(SerialSideboard *Sideboard_in, SerialSideboard *Sideboard_out, uint8_t usart_idx)
 {
   uint16_t checksum;
   if (Sideboard_in->start == SERIAL_START_FRAME) {
     checksum = (uint16_t)(Sideboard_in->start ^ Sideboard_in->pitch ^ Sideboard_in->dPitch ^ Sideboard_in->cmd1 ^ Sideboard_in->cmd2 ^ Sideboard_in->sensors);
     if (Sideboard_in->checksum == checksum) {
       *Sideboard_out = *Sideboard_in;
+      noteControlFrame(Sideboard_in->cmd1, Sideboard_in->cmd2);
       if (usart_idx == 2) {             // Sideboard USART2
         #ifdef SIDEBOARD_SERIAL_USART2
         timeoutCntSerial_L  = 0;        // Reset timeout counter
@@ -1377,8 +1636,13 @@ void usart_process_sideboard(SerialSideboard *Sideboard_in, SerialSideboard *Sid
         timeoutFlgSerial_R = 0;         // Clear timeout flag
         #endif
       }
+      uartValidFrameCount++;
+      return 1;
+    } else {
+      checksumErrorCount++;
     }
   }
+  return 0;
 }
 #endif
 
@@ -1644,63 +1908,115 @@ void poweroff(uint8_t reason) {
 void poweroffPressCheck(void) {
   #ifndef DISABLE_BUTTON
   #if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
-    if(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
-      uint16_t cnt_press = 0;
-      while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
-        iwdgRefresh();
-        HAL_Delay(10);
-        if (cnt_press++ == 5 * 100) { beepShort(5); }
-      }
+    /* Non-blocking power button state machine.
+     * The motors are disabled as soon as a press is confirmed, not on release. */
+    enum { BTN_IDLE = 0, BTN_DEBOUNCE, BTN_PRESSED, BTN_WAIT_SECOND, BTN_SECOND_PRESSED };
+    static uint8_t  btnState  = BTN_IDLE;
+    static uint32_t btnTick   = 0;
+    static uint8_t  btnBeeped = 0;
+    uint8_t  pressed = (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN) != 0);
+    uint32_t now     = HAL_GetTick();
 
-      if (cnt_press > 8) enable = 0;
-
-      if (cnt_press >= 5 * 100) {                         // Check if press is more than 5 sec
-        HAL_Delay(1000);
-        if (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {  // Double press: Adjust Max Current, Max Speed
-          while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { iwdgRefresh(); HAL_Delay(10); }
-          beepLong(8);
-          updateCurSpdLim();
-          beepShort(5);
-        } else {                                          // Long press: Calibrate ADC Limits
+    switch (btnState) {
+      case BTN_IDLE:
+        if (pressed) { btnTick = now; btnState = BTN_DEBOUNCE; }
+        break;
+      case BTN_DEBOUNCE:                        // 30 ms debounce
+        if (!pressed) {
+          btnState = BTN_IDLE;
+        } else if (now - btnTick >= 30) {
+          enable    = 0;                       // disable the motors IMMEDIATELY
+          buttonInhibit = 1;                   // block re-arming until the sequence ends
+          btnTick   = now;
+          btnBeeped = 0;
+          btnState  = BTN_PRESSED;
+        }
+        break;
+      case BTN_PRESSED:
+        if (pressed) {
+          if (!btnBeeped && now - btnTick >= 5000) { beepShort(5); btnBeeped = 1; }
+        } else {
+          uint32_t duration = now - btnTick;
+          if (duration >= 5000) {               // long press: wait for an optional 2nd press
+            btnTick  = now;
+            btnState = BTN_WAIT_SECOND;
+          } else if (duration > 80) {           // short press: power off
+            #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+              printf("Powering off, button has been pressed\r\n");
+            #endif
+            poweroff(POWEROFF_REASON_BUTTON);
+          } else {
+            btnState = BTN_IDLE;
+            buttonInhibit = 0;
+          }
+        }
+        break;
+      case BTN_WAIT_SECOND:                     // 1 s window for the 2nd press
+        if (pressed) {
+          btnState = BTN_SECOND_PRESSED;
+        } else if (now - btnTick >= 1000) {     // long press only: calibrate ADC limits
           #ifdef AUTO_CALIBRATION_ENA
-          beepLong(16); 
+          beepLong(16);
           adcCalibLim();
           beepShort(5);
           #endif
+          btnState = BTN_IDLE;
+          buttonInhibit = 0;
         }
-      } else if (cnt_press > 8) {                         // Short press: power off (80 ms debounce)
-        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-          printf("Powering off, button has been pressed\r\n");
-        #endif
-      poweroff(POWEROFF_REASON_BUTTON);
-      }
+        break;
+      case BTN_SECOND_PRESSED:                  // 2nd press: adjust current/speed limits
+        if (!pressed) {
+          beepLong(8);
+          updateCurSpdLim();
+          beepShort(5);
+          btnState = BTN_IDLE;
+          buttonInhibit = 0;
+        }
+        break;
     }
   #elif defined(VARIANT_TRANSPOTTER)
-    if(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
-      enable = 0;
-      while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { iwdgRefresh(); HAL_Delay(10); }
-      beepShort(5);
-      HAL_Delay(300);
-      if (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
-        while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { iwdgRefresh(); HAL_Delay(10); }
-        beepLong(5);
-        HAL_Delay(350);
-        poweroff(POWEROFF_REASON_BUTTON);
-      } else {
-        setDistance += 25;                    // 0.25 m step
-        if (setDistance > 260) {
-          setDistance = 50;
+    enum { TP_IDLE = 0, TP_PRESSED, TP_WAIT_SECOND, TP_SECOND_PRESSED, TP_CONFIRM };
+    static uint8_t  tpState = TP_IDLE;
+    static uint32_t tpTick  = 0;
+    uint8_t  pressed = (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN) != 0);
+    uint32_t now     = HAL_GetTick();
+
+    switch (tpState) {
+      case TP_IDLE:
+        if (pressed) { enable = 0; buttonInhibit = 1; tpState = TP_PRESSED; }
+        break;
+      case TP_PRESSED:
+        if (!pressed) { beepShort(5); tpTick = now; tpState = TP_WAIT_SECOND; }
+        break;
+      case TP_WAIT_SECOND:                     // 300 ms window for the 2nd press
+        if (pressed) {
+          tpState = TP_SECOND_PRESSED;
+        } else if (now - tpTick >= 300) {
+          setDistance += 25;                   // 0.25 m step
+          if (setDistance > 260) {
+            setDistance = 50;
+          }
+          beepShort(setDistance / 25);
+          saveValue = setDistance * 10;        // store in mm
+          saveValue_valid = 1;
+          tpState = TP_IDLE;
+          buttonInhibit = 0;
         }
-        beepShort(setDistance / 25);
-        saveValue = setDistance * 10;         // store in mm
-        saveValue_valid = 1;
-      }
+        break;
+      case TP_SECOND_PRESSED:
+        if (!pressed) { beepLong(5); tpTick = now; tpState = TP_CONFIRM; }
+        break;
+      case TP_CONFIRM:
+        if (now - tpTick >= 350) { poweroff(POWEROFF_REASON_BUTTON); }
+        break;
     }
   #else
-    if (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) {
-      enable = 0;                                             // disable motors
-      while (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN)) { iwdgRefresh(); }  // wait until button is released
-      poweroff(POWEROFF_REASON_BUTTON);                                             // release power-latch
+    static uint8_t btnLatched = 0;
+    uint8_t pressed = (HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN) != 0);
+    if (!btnLatched) {
+      if (pressed) { enable = 0; buttonInhibit = 1; btnLatched = 1; }   // disable motors immediately
+    } else if (!pressed) {
+      poweroff(POWEROFF_REASON_BUTTON);                 // release power-latch
     }
   #endif
   #endif  // DISABLE_BUTTON

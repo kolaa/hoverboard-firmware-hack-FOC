@@ -39,10 +39,13 @@ _Min_Heap_Size = 0x200;      /* required amount of heap  */
 _Min_Stack_Size = 0x400; /* required amount of stack */
 
 /* Specify the memory areas */
+/* NOTE: only the first 64 KB of the Flash are available for the firmware.
+ * The EEPROM emulation uses the two Flash pages at 0x08010000 and 0x08020000
+ * (see Inc/eeprom.h), so the linker must never place code there. */
 MEMORY
 {
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 48K
-FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 256K
+FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 64K
 }
 
 /* Define output sections */

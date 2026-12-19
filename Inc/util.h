@@ -75,6 +75,34 @@ void UART_DisableRxErrors(UART_HandleTypeDef *huart);
 
 // General Functions
 void iwdgRefresh(void);
+extern volatile uint32_t lastMainLoopTick;     // refreshed by the main loop, checked in the interrupts
+extern volatile uint32_t lastValidCommandTick; // refreshed only on a validated command, checked in the interrupts
+extern volatile uint32_t validCommandCounter;  // number of validated commands (for neutral confirmation)
+extern volatile uint8_t  controlTimeoutLatched; // control timeout occurred: neutral required to re-arm
+extern volatile uint8_t  buttonInhibit;         // power button sequence in progress: no motor arming
+extern volatile uint32_t uartErrorCount;        // UART hardware error counter
+extern volatile uint32_t checksumErrorCount;    // rejected frames due to a bad checksum
+extern volatile uint32_t uartDmaOverflowCount;  // circular DMA buffer overrun
+extern volatile uint32_t uartDmaRestartCount;   // Rx DMA restarts after an error
+extern volatile uint32_t uartOverrunCount;
+extern volatile uint32_t uartFramingErrorCount;
+extern volatile uint32_t uartNoiseErrorCount;
+extern volatile uint32_t uartParityErrorCount;
+extern volatile uint32_t uartValidFrameCount;
+extern volatile uint16_t resetReason;           // last MCU reset cause
+extern uint16_t          focMaxUs;              // max FOC interrupt duration [us] (1 s window)
+extern uint16_t          focPeakUs;             // max FOC interrupt duration [us] since boot
+extern volatile uint32_t focMaxCycles;          // max FOC interrupt duration [CPU cycles]
+extern volatile uint32_t focPeakCycles;
+extern volatile uint16_t focOverrunCount;
+extern uint8_t           controlState;          // arming state machine state
+extern volatile uint16_t consecutiveNeutralFrames;
+extern volatile uint32_t neutralStartTick;
+void noteControlFrame(int16_t cmd1, int16_t cmd2);
+void resetNeutralConfirmation(void);
+void readResetReason(void);
+void noteValidCommand(void);
+void setMotorCommands(int16_t left, int16_t right);
 void poweronMelody(void);
 void beepCount(uint8_t cnt, uint8_t freq, uint8_t pattern);
 void beepLong(uint8_t freq);
@@ -95,9 +123,13 @@ void handleTimeout(void);
 void readCommand(void);
 #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
 extern volatile uint8_t usart2_rx_pending;
+extern volatile uint8_t usart2_rx_error;
+void usart2_rx_recover(void);
 #endif
 #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
 extern volatile uint8_t usart3_rx_pending;
+extern volatile uint8_t usart3_rx_error;
+void usart3_rx_recover(void);
 #endif
 void usart2_rx_check(void);
 void usart3_rx_check(void);
@@ -105,10 +137,10 @@ void usart3_rx_check(void);
 void usart_process_debug(uint8_t *userCommand, uint32_t len);
 #endif
 #if defined(CONTROL_SERIAL_USART2) || defined(CONTROL_SERIAL_USART3)
-void usart_process_command(SerialCommand *command_in, SerialCommand *command_out, uint8_t usart_idx);
+uint8_t usart_process_command(SerialCommand *command_in, SerialCommand *command_out, uint8_t usart_idx);
 #endif
 #if defined(SIDEBOARD_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART3)
-void usart_process_sideboard(SerialSideboard *Sideboard_in, SerialSideboard *Sideboard_out, uint8_t usart_idx);
+uint8_t usart_process_sideboard(SerialSideboard *Sideboard_in, SerialSideboard *Sideboard_out, uint8_t usart_idx);
 #endif
 
 // Sideboard functions
