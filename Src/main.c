@@ -200,7 +200,7 @@ typedef struct{
   uint32_t  uart_errors;
   uint32_t  checksum_errors;
   uint32_t  firmware_version;
-  uint16_t  reserved;
+  uint16_t  diag_missed;
   uint16_t  checksum;
 } SerialDiagnostics;
 
@@ -216,52 +216,91 @@ static uint16_t diagnosticsChecksum(const SerialDiagnostics *d) {
   return chk;
 }
 
-/* Send the diagnostics (type 0) or firmware info (type 1) frame on the
- * feedback UARTs. Best effort, never blocks more than one short frame. */
-void sendDiagnostics(uint8_t type) {
-  SerialDiagnostics d = {0};
+/* Diagnostics Tx is non-blocking: the frame is prepared when the UART is free
+ * and sent with DMA, so the main loop is never delayed by it. */
+#if defined(FEEDBACK_SERIAL_USART2)
+static SerialDiagnostics diagTx_L;
+static uint8_t diagPending_L = 0;
+#endif
+#if defined(FEEDBACK_SERIAL_USART3)
+static SerialDiagnostics diagTx_R;
+static uint8_t diagPending_R = 0;
+#endif
+static uint8_t  diagPendingType = 0;
+static uint16_t diagMissedCount = 0;
+
+/* Fill the diagnostics (type 0) or firmware info (type 1) frame */
+static void fillDiagnostics(SerialDiagnostics *d, uint8_t type) {
   uint32_t age = HAL_GetTick() - lastValidCommandTick;
 
-  d.start          = (uint16_t)SERIAL_DIAG_FRAME;
-  d.version        = SERIAL_DIAG_VERSION;
-  d.type           = type;
-  d.reset_reason   = resetReason;
-  d.control_state  = controlState;
-  d.status_flags   = (enable ? DIAG_STATUS_ENABLED : 0)
-                   | (controlState == 1 ? DIAG_STATUS_ARMED : 0)
-                   | (controlTimeoutLatched ? DIAG_STATUS_TIMEOUT_LATCH : 0)
-                   | (buttonInhibit ? DIAG_STATUS_BUTTON_INHIBIT : 0)
-                   | ((timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen) ? DIAG_STATUS_INPUT_TIMEOUT : 0)
-                   | ((age > CONTROL_TIMEOUT_MS) ? DIAG_STATUS_CMD_STALE : 0);
-  d.command_age_ms = (age > 0xFFFF) ? 0xFFFF : (uint16_t)age;
-  d.dma_restarts   = (uartDmaRestartCount > 0xFFFF) ? 0xFFFF : (uint16_t)uartDmaRestartCount;
-  d.foc_max_us     = focMaxUs;
-  d.loop_max_us    = loopMaxUs;
-  d.uptime_ms      = HAL_GetTick();
-  d.fault_flags    = (rtY_Left.z_errCode ? DIAG_FAULT_LEFT_MOTOR : 0)
-                   | (rtY_Right.z_errCode ? DIAG_FAULT_RIGHT_MOTOR : 0)
-                   | (timeoutFlgADC ? DIAG_FAULT_ADC_TIMEOUT : 0)
-                   | (timeoutFlgSerial ? DIAG_FAULT_SERIAL_TIMEOUT : 0)
-                   | (timeoutFlgGen ? DIAG_FAULT_GENERAL_TIMEOUT : 0)
-                   | (controlTimeoutLatched ? DIAG_FAULT_TIMEOUT_LATCH : 0)
-                   | (uartDmaOverflowCount ? DIAG_FAULT_UART_DMA_OVF : 0)
-                   | (uartErrorCount ? DIAG_FAULT_UART_ERROR : 0)
-                   | (checksumErrorCount ? DIAG_FAULT_CHECKSUM_ERROR : 0)
-                   | (focOverrunCount ? DIAG_FAULT_FOC_OVERRUN : 0);
-  d.uart_errors     = uartErrorCount;
-  d.checksum_errors = checksumErrorCount;
-  d.firmware_version = FW_VERSION;
-  d.reserved       = 0;
-  d.checksum       = diagnosticsChecksum(&d);
+  *d = (SerialDiagnostics){0};
+  d->start          = (uint16_t)SERIAL_DIAG_FRAME;
+  d->version        = SERIAL_DIAG_VERSION;
+  d->type           = type;
+  d->reset_reason   = resetReason;
+  d->control_state  = controlState;
+  d->status_flags   = (enable ? DIAG_STATUS_ENABLED : 0)
+                    | (controlState == 1 ? DIAG_STATUS_ARMED : 0)
+                    | (controlTimeoutLatched ? DIAG_STATUS_TIMEOUT_LATCH : 0)
+                    | (buttonInhibit ? DIAG_STATUS_BUTTON_INHIBIT : 0)
+                    | ((timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen) ? DIAG_STATUS_INPUT_TIMEOUT : 0)
+                    | ((age > CONTROL_TIMEOUT_MS) ? DIAG_STATUS_CMD_STALE : 0);
+  d->command_age_ms = (age > 0xFFFF) ? 0xFFFF : (uint16_t)age;
+  d->dma_restarts   = (uartDmaRestartCount > 0xFFFF) ? 0xFFFF : (uint16_t)uartDmaRestartCount;
+  d->foc_max_us     = focMaxUs;
+  d->loop_max_us    = loopMaxUs;
+  d->uptime_ms      = HAL_GetTick();
+  /* Current faults only: cumulative statistics are in the counters below */
+  d->fault_flags    = (rtY_Left.z_errCode ? DIAG_FAULT_LEFT_MOTOR : 0)
+                    | (rtY_Right.z_errCode ? DIAG_FAULT_RIGHT_MOTOR : 0)
+                    | (timeoutFlgADC ? DIAG_FAULT_ADC_TIMEOUT : 0)
+                    | (timeoutFlgSerial ? DIAG_FAULT_SERIAL_TIMEOUT : 0)
+                    | (timeoutFlgGen ? DIAG_FAULT_GENERAL_TIMEOUT : 0)
+                    | (controlTimeoutLatched ? DIAG_FAULT_TIMEOUT_LATCH : 0)
+                    | (uartDmaOverflowCount ? DIAG_FAULT_UART_DMA_OVF : 0);
+  d->uart_errors     = uartErrorCount;
+  d->checksum_errors = checksumErrorCount;
+  d->firmware_version = FW_VERSION;
+  d->diag_missed     = diagMissedCount;
+  d->checksum        = diagnosticsChecksum(d);
+}
 
+/* Request a diagnostics frame. It is sent as soon as the UART is free. */
+void sendDiagnostics(uint8_t type) {
+  diagPendingType = type;
   #if defined(FEEDBACK_SERIAL_USART2)
-    if (huart2.gState == HAL_UART_STATE_READY) {
-      HAL_UART_Transmit(&huart2, (uint8_t *)&d, sizeof(d), 20);
+    if (diagPending_L) {
+      if (diagMissedCount < 0xFFFF) diagMissedCount++;
+    } else {
+      diagPending_L = 1;
     }
   #endif
   #if defined(FEEDBACK_SERIAL_USART3)
-    if (huart3.gState == HAL_UART_STATE_READY) {
-      HAL_UART_Transmit(&huart3, (uint8_t *)&d, sizeof(d), 20);
+    if (diagPending_R) {
+      if (diagMissedCount < 0xFFFF) diagMissedCount++;
+    } else {
+      diagPending_R = 1;
+    }
+  #endif
+}
+
+/* Start the pending diagnostics transfers when the UARTs are idle.
+ * The Tx buffers are only refilled when no DMA transfer is running. */
+void diagnosticsService(void) {
+  #if defined(FEEDBACK_SERIAL_USART2)
+    if (diagPending_L && huart2.gState == HAL_UART_STATE_READY) {
+      fillDiagnostics(&diagTx_L, diagPendingType);
+      if (HAL_UART_Transmit_DMA(&huart2, (uint8_t *)&diagTx_L, sizeof(diagTx_L)) == HAL_OK) {
+        diagPending_L = 0;
+      }
+    }
+  #endif
+  #if defined(FEEDBACK_SERIAL_USART3)
+    if (diagPending_R && huart3.gState == HAL_UART_STATE_READY) {
+      fillDiagnostics(&diagTx_R, diagPendingType);
+      if (HAL_UART_Transmit_DMA(&huart3, (uint8_t *)&diagTx_R, sizeof(diagTx_R)) == HAL_OK) {
+        diagPending_R = 0;
+      }
     }
   #endif
 }
@@ -330,6 +369,7 @@ static int16_t    speed;                // local variable for speed. -1000 to 10
 static uint32_t    buzzerTimer_prev = 0;
 static uint32_t    armingBeepDeadline = 0;   // keep the async arming beep for a while
 static uint32_t    focMaxTick = 0;           // 1 s window for the FOC duration maximum
+static uint32_t    diagLastTick = 0;         // 2 Hz diagnostics period
 #ifndef DISABLE_INACTIVITY_TIMEOUT
 static uint32_t    inactivity_timeout_counter;
 #endif
@@ -414,6 +454,7 @@ int main(void) {
          FW_VERSION_MAJOR, FW_VERSION_MINOR, FW_VERSION_PATCH, GIT_COMMIT, resetReason);
   #endif
   sendDiagnostics(1);   // firmware info frame (version, reset reason)
+  diagLastTick = HAL_GetTick();
 
   HAL_ADC_Start(&hadc1);
   HAL_ADC_Start(&hadc2);
@@ -807,7 +848,8 @@ int main(void) {
 
     // ####### FEEDBACK SERIAL OUT #######
     #if defined(FEEDBACK_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART3)
-      if (main_loop_counter % 100 == 0) {  // Diagnostics every 500 ms (2 Hz)
+      if ((uint32_t)(HAL_GetTick() - diagLastTick) >= 500) {  // Diagnostics 2 Hz, tick based
+        diagLastTick = HAL_GetTick();
         sendDiagnostics(0);
       }
       if (main_loop_counter % 2 == 0) {    // Send data periodically every 10 ms
@@ -907,6 +949,9 @@ int main(void) {
 
     // HAL_GPIO_TogglePin(LED_PORT, LED_PIN);                 // This is to measure the main() loop duration with an oscilloscope connected to LED_PIN
     // Update states
+    #if defined(FEEDBACK_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART3)
+    diagnosticsService();                // send pending diagnostics when the UART is free (feedback has priority)
+    #endif
     uint32_t loopDt = DWT->CYCCNT - loopT0;
     if (loopDt > loopMaxCycles) loopMaxCycles = loopDt;
     inIdx_prev = inIdx;
