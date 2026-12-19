@@ -182,6 +182,90 @@ typedef struct{
   uint8_t   checksum;
 } SerialPoweroff;
 
+/* Versioned diagnostics frame (firmware -> ROS2 driver). It is sent next to
+ * the existing feedback frame, which keeps its layout unchanged. */
+typedef struct{
+  uint16_t  start;             // SERIAL_DIAG_FRAME
+  uint8_t   version;           // SERIAL_DIAG_VERSION
+  uint8_t   type;              // 0: diagnostics, 1: firmware info
+  uint16_t  reset_reason;
+  uint8_t   control_state;
+  uint8_t   status_flags;
+  uint16_t  command_age_ms;
+  uint16_t  dma_restarts;
+  uint16_t  foc_max_us;
+  uint16_t  loop_max_us;
+  uint32_t  uptime_ms;
+  uint32_t  fault_flags;
+  uint32_t  uart_errors;
+  uint32_t  checksum_errors;
+  uint32_t  firmware_version;
+  uint16_t  reserved;
+  uint16_t  checksum;
+} SerialDiagnostics;
+
+_Static_assert(sizeof(SerialDiagnostics) == 40, "SerialDiagnostics layout changed");
+
+/* XOR over the 16 bit little-endian words of the frame, excluding the checksum */
+static uint16_t diagnosticsChecksum(const SerialDiagnostics *d) {
+  uint16_t chk = 0;
+  const uint8_t *b = (const uint8_t *)d;
+  for (uint32_t i = 0; i + 1 < (sizeof(SerialDiagnostics) - 2); i += 2) {
+    chk ^= (uint16_t)(b[i] | ((uint16_t)b[i+1] << 8));
+  }
+  return chk;
+}
+
+/* Send the diagnostics (type 0) or firmware info (type 1) frame on the
+ * feedback UARTs. Best effort, never blocks more than one short frame. */
+void sendDiagnostics(uint8_t type) {
+  SerialDiagnostics d = {0};
+  uint32_t age = HAL_GetTick() - lastValidCommandTick;
+
+  d.start          = (uint16_t)SERIAL_DIAG_FRAME;
+  d.version        = SERIAL_DIAG_VERSION;
+  d.type           = type;
+  d.reset_reason   = resetReason;
+  d.control_state  = controlState;
+  d.status_flags   = (enable ? DIAG_STATUS_ENABLED : 0)
+                   | (controlState == 1 ? DIAG_STATUS_ARMED : 0)
+                   | (controlTimeoutLatched ? DIAG_STATUS_TIMEOUT_LATCH : 0)
+                   | (buttonInhibit ? DIAG_STATUS_BUTTON_INHIBIT : 0)
+                   | ((timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen) ? DIAG_STATUS_INPUT_TIMEOUT : 0)
+                   | ((age > CONTROL_TIMEOUT_MS) ? DIAG_STATUS_CMD_STALE : 0);
+  d.command_age_ms = (age > 0xFFFF) ? 0xFFFF : (uint16_t)age;
+  d.dma_restarts   = (uartDmaRestartCount > 0xFFFF) ? 0xFFFF : (uint16_t)uartDmaRestartCount;
+  d.foc_max_us     = focMaxUs;
+  d.loop_max_us    = loopMaxUs;
+  d.uptime_ms      = HAL_GetTick();
+  d.fault_flags    = (rtY_Left.z_errCode ? DIAG_FAULT_LEFT_MOTOR : 0)
+                   | (rtY_Right.z_errCode ? DIAG_FAULT_RIGHT_MOTOR : 0)
+                   | (timeoutFlgADC ? DIAG_FAULT_ADC_TIMEOUT : 0)
+                   | (timeoutFlgSerial ? DIAG_FAULT_SERIAL_TIMEOUT : 0)
+                   | (timeoutFlgGen ? DIAG_FAULT_GENERAL_TIMEOUT : 0)
+                   | (controlTimeoutLatched ? DIAG_FAULT_TIMEOUT_LATCH : 0)
+                   | (uartDmaOverflowCount ? DIAG_FAULT_UART_DMA_OVF : 0)
+                   | (uartErrorCount ? DIAG_FAULT_UART_ERROR : 0)
+                   | (checksumErrorCount ? DIAG_FAULT_CHECKSUM_ERROR : 0)
+                   | (focOverrunCount ? DIAG_FAULT_FOC_OVERRUN : 0);
+  d.uart_errors     = uartErrorCount;
+  d.checksum_errors = checksumErrorCount;
+  d.firmware_version = FW_VERSION;
+  d.reserved       = 0;
+  d.checksum       = diagnosticsChecksum(&d);
+
+  #if defined(FEEDBACK_SERIAL_USART2)
+    if (huart2.gState == HAL_UART_STATE_READY) {
+      HAL_UART_Transmit(&huart2, (uint8_t *)&d, sizeof(d), 20);
+    }
+  #endif
+  #if defined(FEEDBACK_SERIAL_USART3)
+    if (huart3.gState == HAL_UART_STATE_READY) {
+      HAL_UART_Transmit(&huart3, (uint8_t *)&d, sizeof(d), 20);
+    }
+  #endif
+}
+
 /* Send one poweroff frame. Waits at most 5 ms for a running DMA transfer to
  * finish (no new feedback frame is started during the shutdown), then sends. */
 static void sendPoweroffFrame(UART_HandleTypeDef *huart, SerialPoweroff *status) {
@@ -209,6 +293,9 @@ void sendPoweroffStatus(uint8_t reason) {
 #else
 void sendPoweroffStatus(uint8_t reason) {
   (void)reason;
+}
+void sendDiagnostics(uint8_t type) {
+  (void)type;
 }
 #endif
 #if defined(FEEDBACK_SERIAL_USART2)
@@ -326,6 +413,7 @@ int main(void) {
   printf("Firmware %u.%u.%u (%s), reset reason: 0x%04X\r\n",
          FW_VERSION_MAJOR, FW_VERSION_MINOR, FW_VERSION_PATCH, GIT_COMMIT, resetReason);
   #endif
+  sendDiagnostics(1);   // firmware info frame (version, reset reason)
 
   HAL_ADC_Start(&hadc1);
   HAL_ADC_Start(&hadc2);
@@ -397,6 +485,7 @@ int main(void) {
 
     if (buzzerTimer - buzzerTimer_prev > 16*DELAY_IN_MAIN_LOOP) {   // 1 ms = 16 ticks buzzerTimer
 
+    uint32_t loopT0 = DWT->CYCCNT;        // main loop duration measurement
     lastMainLoopTick = HAL_GetTick();     // main loop is alive: checked by the FOC interrupt
     readCommand();                        // Read Command: input1[inIdx].cmd, input2[inIdx].cmd
     calcAvgSpeed();                       // Calculate average measured speed: speedAvg, speedAvgAbs
@@ -718,6 +807,9 @@ int main(void) {
 
     // ####### FEEDBACK SERIAL OUT #######
     #if defined(FEEDBACK_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART3)
+      if (main_loop_counter % 100 == 0) {  // Diagnostics every 500 ms (2 Hz)
+        sendDiagnostics(0);
+      }
       if (main_loop_counter % 2 == 0) {    // Send data periodically every 10 ms
         #if defined(FEEDBACK_SERIAL_USART2)
           /* Check the UART state (not the DMA counter): the buffer can only be
@@ -804,14 +896,19 @@ int main(void) {
       __disable_irq();                      // atomic snapshot/reset of the ISR maximum
       uint32_t maxCyc  = focMaxCycles;
       uint32_t peakCyc = focPeakCycles;
+      uint32_t loopCyc = loopMaxCycles;
       focMaxCycles = 0;
+      loopMaxCycles = 0;
       __enable_irq();
       focMaxUs  = (uint16_t)(maxCyc  / (SystemCoreClock / 1000000U));
       focPeakUs = (uint16_t)(peakCyc / (SystemCoreClock / 1000000U));
+      loopMaxUs = (uint16_t)(loopCyc / (SystemCoreClock / 1000000U));
     }
 
     // HAL_GPIO_TogglePin(LED_PORT, LED_PIN);                 // This is to measure the main() loop duration with an oscilloscope connected to LED_PIN
     // Update states
+    uint32_t loopDt = DWT->CYCCNT - loopT0;
+    if (loopDt > loopMaxCycles) loopMaxCycles = loopDt;
     inIdx_prev = inIdx;
     buzzerTimer_prev = buzzerTimer;
     main_loop_counter++;

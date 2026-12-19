@@ -671,6 +671,8 @@
     defined(FEEDBACK_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(DEBUG_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
   #define SERIAL_START_FRAME      0xABCD                  // [-] Start frame definition for serial commands
   #define SERIAL_POWEROFF_FRAME   0xABCE                  // [-] Start frame of the poweroff status frame (firmware -> ROS2 driver)
+  #define SERIAL_DIAG_FRAME       0xABCF                  // [-] Start frame of the diagnostics frame (firmware -> ROS2 driver)
+  #define SERIAL_DIAG_VERSION     1                       // [-] Diagnostics protocol version
   #define SERIAL_BUFFER_SIZE      256                     // [bytes] Size of Serial Rx buffer. Make sure it is always larger than the structure size
   #define SERIAL_TIMEOUT          160                     // [-] Serial timeout duration for the received data. 160 ~= 0.8 sec. Calculation: 0.8 sec / 0.005 sec
 #endif

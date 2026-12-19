@@ -51,6 +51,26 @@
 #define RESET_REASON_WWDG         (1 << 4)
 #define RESET_REASON_LOW_POWER    (1 << 5)
 
+// Diagnostics frame: status flags
+#define DIAG_STATUS_ENABLED        (1 << 0)
+#define DIAG_STATUS_ARMED          (1 << 1)
+#define DIAG_STATUS_TIMEOUT_LATCH  (1 << 2)
+#define DIAG_STATUS_BUTTON_INHIBIT (1 << 3)
+#define DIAG_STATUS_INPUT_TIMEOUT  (1 << 4)
+#define DIAG_STATUS_CMD_STALE      (1 << 5)
+
+// Diagnostics frame: fault flags
+#define DIAG_FAULT_LEFT_MOTOR      (1UL << 0)
+#define DIAG_FAULT_RIGHT_MOTOR     (1UL << 1)
+#define DIAG_FAULT_ADC_TIMEOUT     (1UL << 2)
+#define DIAG_FAULT_SERIAL_TIMEOUT  (1UL << 3)
+#define DIAG_FAULT_GENERAL_TIMEOUT (1UL << 4)
+#define DIAG_FAULT_TIMEOUT_LATCH   (1UL << 5)
+#define DIAG_FAULT_UART_DMA_OVF    (1UL << 6)
+#define DIAG_FAULT_UART_ERROR      (1UL << 7)
+#define DIAG_FAULT_CHECKSUM_ERROR  (1UL << 8)
+#define DIAG_FAULT_FOC_OVERRUN     (1UL << 9)
+
 #define LEFT_HALL_U_PIN GPIO_PIN_5
 #define LEFT_HALL_V_PIN GPIO_PIN_6
 #define LEFT_HALL_W_PIN GPIO_PIN_7

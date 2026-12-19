@@ -92,6 +92,8 @@ extern volatile uint32_t uartValidFrameCount;
 extern volatile uint16_t resetReason;           // last MCU reset cause
 extern uint16_t          focMaxUs;              // max FOC interrupt duration [us] (1 s window)
 extern uint16_t          focPeakUs;             // max FOC interrupt duration [us] since boot
+extern uint16_t          loopMaxUs;             // max main loop duration [us] (1 s window)
+extern volatile uint32_t loopMaxCycles;         // max main loop duration [CPU cycles]
 extern volatile uint32_t focMaxCycles;          // max FOC interrupt duration [CPU cycles]
 extern volatile uint32_t focPeakCycles;
 extern volatile uint32_t focBudgetCycles;
@@ -153,6 +155,7 @@ void saveConfig(void);
 void poweroff(uint8_t reason);
 void poweroffPressCheck(void);
 void sendPoweroffStatus(uint8_t reason);
+void sendDiagnostics(uint8_t type);
 
 // Filtering Functions
 void filtLowPass32(int32_t u, uint16_t coef, int32_t *y);

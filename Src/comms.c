@@ -162,6 +162,7 @@ const parameter_entry params[] = {
     {VARIABLE   ,"FOC_MAX_US"        ,ADD_PARAM(focMaxUs)                  ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Max FOC duration [us]"},
     {VARIABLE   ,"FOC_PEAK_US"       ,ADD_PARAM(focPeakUs)                 ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Peak FOC duration [us]"},
     {VARIABLE   ,"FOC_OVERRUN"       ,ADD_PARAM(focOverrunCount)           ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"FOC time budget overruns"},
+    {VARIABLE   ,"LOOP_MAX_US"       ,ADD_PARAM(loopMaxUs)                 ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Max main loop duration [us]"},
     {VARIABLE   ,"CTRL_STATE"        ,ADD_PARAM(controlState)              ,NULL                      ,0          ,0                 ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Arming state 0:wait 1:run 2:lost"},
     {VARIABLE   ,"FW_VER"            ,0       , NULL                        ,NULL                      ,0          ,FW_VERSION        ,0      ,0      ,0      ,0               ,0    ,0     ,NULL               ,"Firmware version"},
 

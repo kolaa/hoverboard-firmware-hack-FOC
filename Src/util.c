@@ -125,6 +125,8 @@ volatile uint32_t uartValidFrameCount  = 0;
 volatile uint16_t resetReason          = 0;  // last MCU reset cause (bit mask)
 uint16_t          focMaxUs             = 0;  // max FOC interrupt duration in us (1 s window)
 uint16_t          focPeakUs            = 0;  // max FOC interrupt duration in us since boot
+uint16_t          loopMaxUs            = 0;  // max main loop duration in us (1 s window)
+volatile uint32_t loopMaxCycles        = 0;  // max main loop duration in CPU cycles
 uint8_t           controlState         = 0;  // arming state machine state
 
 /* Read and clear the MCU reset flags (call once at startup) */
