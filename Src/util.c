@@ -303,6 +303,19 @@ static uint8_t standstillAcv = 0;
       return len;
     }
   #endif
+#else
+  /* No debug UART: discard printf output. Otherwise the C library falls back
+   * to semihosting (BKPT), which hard faults when no debugger is attached. */
+  #ifdef __GNUC__
+  int _write(int file, char *data, int len) {
+    (void)file; (void)data;
+    return len;
+  }
+  #endif
+  int fputc(int ch, FILE *f) {
+    (void)f;
+    return ch;
+  }
 #endif
 
  
@@ -410,9 +423,11 @@ void Input_Init(void) {
             printf("Invalid EEprom input limits, using config.h values\r\n");
           #endif
         }
+        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Limits Input1: TYP:%i MIN:%i MID:%i MAX:%i\r\nLimits Input2: TYP:%i MIN:%i MID:%i MAX:%i\r\n",
           input1[i].typ, input1[i].min, input1[i].mid, input1[i].max,
           input2[i].typ, input2[i].min, input2[i].mid, input2[i].max);
+        #endif
       }
 
       /* Reject stored motor limits that would lead to division by zero */
@@ -434,9 +449,11 @@ void Input_Init(void) {
         } else {
           input2[i].typ = input2[i].typDef;
         }
+        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Limits Input1: TYP:%i MIN:%i MID:%i MAX:%i\r\nLimits Input2: TYP:%i MIN:%i MID:%i MAX:%i\r\n",
           input1[i].typ, input1[i].min, input1[i].mid, input1[i].max,
           input2[i].typ, input2[i].min, input2[i].mid, input2[i].max);
+        #endif
       }
     }
     HAL_FLASH_Lock();
