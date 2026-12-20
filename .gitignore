@@ -9,3 +9,6 @@ MDK-ARM/RTE/
 MDK-ARM/*.uvguix.*
 build/
 test/*_test.exe
+
+__pycache__/
+*.pyc

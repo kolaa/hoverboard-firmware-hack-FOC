@@ -10,7 +10,8 @@ $tests = @(
   @{ Name = "frame_parser";   Src = "Src/frame_parser.c";   Test = "test/frame_parser_test.c" },
   @{ Name = "dma_ring";       Src = "Src/dma_ring.c";       Test = "test/dma_ring_test.c" },
   @{ Name = "control_safety"; Src = "Src/control_safety.c"; Test = "test/control_safety_test.c" },
-  @{ Name = "arm_session";    Src = "Src/arm_session.c";    Test = "test/arm_session_test.c" }
+  @{ Name = "arm_session";    Src = "Src/arm_session.c";    Test = "test/arm_session_test.c" },
+  @{ Name = "crc16";          Src = "Src/crc16.c";          Test = "test/crc16_test.c" }
 )
 
 $failed = 0

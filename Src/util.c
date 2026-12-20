@@ -30,6 +30,7 @@
 #include "frame_parser.h"
 #include "dma_ring.h"
 #include "arm_session.h"
+#include "crc16.h"
 #include "BLDC_controller.h"
 #include "rtwtypes.h"
 #include "comms.h"
@@ -1296,18 +1297,6 @@ static void armTxPush(ArmTxQueue *q, const SerialArmStatus *s) {
   } else {
     armAckOverflowCount++;
   }
-}
-
-/* CRC16-CCITT-FALSE (poly 0x1021, init 0xFFFF). Must match the ROS2 driver. */
-static uint16_t crc16CcittFalse(const uint8_t *data, uint32_t len) {
-  uint16_t crc = 0xFFFF;
-  for (uint32_t i = 0; i < len; i++) {
-    crc ^= (uint16_t)data[i] << 8;
-    for (uint8_t b = 0; b < 8; b++) {
-      crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
-    }
-  }
-  return crc;
 }
 
 static uint8_t armStateNow(void) {

@@ -31,6 +31,7 @@
 #include "rtwtypes.h"
 #include "comms.h"
 #include "control_safety.h"
+#include "crc16.h"
 
 #if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)
 #include "hd44780.h"
@@ -168,12 +169,7 @@ static void feedbackPrepare(SerialFeedback *fb, uint16_t cmdLed) {
   fb->batVoltage   = (int16_t)batVoltageCalib;
   fb->boardTemp    = (int16_t)board_temp_deg_c;
   fb->cmdLed       = cmdLed;
-  fb->checksum     = (uint16_t)(fb->start ^ fb->cmd1 ^ fb->cmd2 ^ fb->speedR_meas ^ fb->speedL_meas
-#ifdef ENABLE_ODOMETRY
-                                ^ fb->wheelR_cnt ^ fb->wheelL_cnt
-#endif
-                                ^ fb->left_dc_curr ^ fb->right_dc_curr
-                                ^ fb->batVoltage ^ fb->boardTemp ^ fb->cmdLed);
+  fb->checksum     = crc16CcittFalse((const uint8_t *)fb, sizeof(*fb) - 2);
 }
 
 typedef struct{
@@ -205,16 +201,6 @@ typedef struct{
 } SerialDiagnostics;
 
 _Static_assert(sizeof(SerialDiagnostics) == 40, "SerialDiagnostics layout changed");
-
-/* XOR over the 16 bit little-endian words of the frame, excluding the checksum */
-static uint16_t diagnosticsChecksum(const SerialDiagnostics *d) {
-  uint16_t chk = 0;
-  const uint8_t *b = (const uint8_t *)d;
-  for (uint32_t i = 0; i + 1 < (sizeof(SerialDiagnostics) - 2); i += 2) {
-    chk ^= (uint16_t)(b[i] | ((uint16_t)b[i+1] << 8));
-  }
-  return chk;
-}
 
 /* Diagnostics Tx is non-blocking: the frame is prepared when the UART is free
  * and sent with DMA, so the main loop is never delayed by it. */
@@ -263,7 +249,7 @@ static void fillDiagnostics(SerialDiagnostics *d, uint8_t type) {
   d->checksum_errors = checksumErrorCount;
   d->firmware_version = FW_VERSION;
   d->diag_missed     = diagMissedCount;
-  d->checksum        = diagnosticsChecksum(d);
+  d->checksum        = crc16CcittFalse((const uint8_t *)d, sizeof(*d) - 2);
 }
 
 /* Request a diagnostics frame. It is sent as soon as the UART is free.
