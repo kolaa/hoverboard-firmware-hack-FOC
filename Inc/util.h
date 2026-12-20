@@ -92,6 +92,7 @@ extern volatile uint32_t uartFramingErrorCount;
 extern volatile uint32_t uartNoiseErrorCount;
 extern volatile uint32_t uartParityErrorCount;
 extern volatile uint32_t uartValidFrameCount;
+extern volatile uint32_t armAckOverflowCount;
 extern volatile uint16_t resetReason;           // last MCU reset cause
 extern uint16_t          focMaxUs;              // max FOC interrupt duration [us] (1 s window)
 extern uint16_t          focPeakUs;             // max FOC interrupt duration [us] since boot

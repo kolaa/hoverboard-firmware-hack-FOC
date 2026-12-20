@@ -589,6 +589,7 @@ int main(void) {
       }
       if (safeOut.rearmed) {
         controlTimeoutLatched = 0;        // re-armed after neutral
+        latchPrev = 0;                    // a new latch right after arming is a new edge
         /* Reset the whole command chain and set the outputs atomically
          * BEFORE enabling the motors. */
         steerRateFixdt = 0;

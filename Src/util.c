@@ -123,6 +123,7 @@ volatile uint32_t uartFramingErrorCount = 0;
 volatile uint32_t uartNoiseErrorCount  = 0;
 volatile uint32_t uartParityErrorCount = 0;
 volatile uint32_t uartValidFrameCount  = 0;
+volatile uint32_t armAckOverflowCount  = 0;  // ARM status frames dropped because the Tx FIFO was full
 volatile uint16_t resetReason          = 0;  // last MCU reset cause (bit mask)
 uint16_t          focMaxUs             = 0;  // max FOC interrupt duration in us (1 s window)
 uint16_t          focPeakUs            = 0;  // max FOC interrupt duration in us since boot
@@ -1275,6 +1276,8 @@ static void armTxPush(ArmTxQueue *q, const SerialArmStatus *s) {
   if (q->count < ARM_TX_QUEUE_LEN) {
     q->buf[(q->head + q->count) % ARM_TX_QUEUE_LEN] = *s;
     q->count++;
+  } else {
+    armAckOverflowCount++;
   }
 }
 
