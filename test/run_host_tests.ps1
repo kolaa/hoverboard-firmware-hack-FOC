@@ -31,30 +31,40 @@ $tests = @(
                                          "test/eeprom_host/flash_model.c");
      Test = "test/config_flash_read_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
-  @{ Name = "config_store_st"; Src = @("Src/config_store.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+  @{ Name = "config_snapshot"; Src = @("Src/config_snapshot.c", "test/boot_journal/flash_model.c");
+     Test = "test/config_snapshot_test.c"; Inc = @("test/boot_journal") },
+  @{ Name = "config_store_st"; Src = @("Src/config_store.c", "Src/config_snapshot.c", "Src/config_inspector.c", "Src/config_flash_read.c",
                                        "Src/board_profile.c", "test/eeprom_host/flash_model.c");
      Test = "test/config_store_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
-  @{ Name = "config_store_gd"; Src = @("Src/config_store.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+  @{ Name = "config_store_gd"; Src = @("Src/config_store.c", "Src/config_snapshot.c", "Src/config_inspector.c", "Src/config_flash_read.c",
                                        "Src/board_profile.c", "test/eeprom_host/flash_model.c");
      Test = "test/config_store_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_GD_RE", "-DTIMER_FLAGS_HOST_MODEL") },
-  @{ Name = "config_store_transpotter"; Src = @("Src/config_store.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+  @{ Name = "config_store_transpotter"; Src = @("Src/config_store.c", "Src/config_snapshot.c", "Src/config_inspector.c", "Src/config_flash_read.c",
                                                 "Src/board_profile.c", "test/eeprom_host/flash_model.c");
      Test = "test/config_store_transpotter_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_TRANSPOTTER", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
-  @{ Name = "config_store_adc"; Src = @("Src/config_store.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+  @{ Name = "config_store_adc"; Src = @("Src/config_store.c", "Src/config_snapshot.c", "Src/config_inspector.c", "Src/config_flash_read.c",
                                        "Src/board_profile.c", "test/eeprom_host/flash_model.c");
      Test = "test/config_store_legacy_variant_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_ADC", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
-  @{ Name = "config_store_dual"; Src = @("Src/config_store.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+  @{ Name = "config_store_dual"; Src = @("Src/config_store.c", "Src/config_snapshot.c", "Src/config_inspector.c", "Src/config_flash_read.c",
                                         "Src/board_profile.c", "test/eeprom_host/flash_model.c");
      Test = "test/config_store_legacy_variant_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DDUAL_INPUTS", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
-  @{ Name = "config_store_hovercar"; Src = @("Src/config_store.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+  @{ Name = "config_store_hovercar"; Src = @("Src/config_store.c", "Src/config_snapshot.c", "Src/config_inspector.c", "Src/config_flash_read.c",
                                             "Src/board_profile.c", "test/eeprom_host/flash_model.c");
      Test = "test/config_store_hovercar_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_HOVERCAR", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
+  @{ Name = "config_store_b4_usart"; Src = @("Src/config_store.c", "Src/config_snapshot.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+                                             "Src/board_profile.c", "test/eeprom_host/flash_model.c");
+     Test = "test/config_store_b4_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
+  @{ Name = "config_store_b4_transpotter"; Src = @("Src/config_store.c", "Src/config_snapshot.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+                                                   "Src/board_profile.c", "test/eeprom_host/flash_model.c");
+     Test = "test/config_store_b4_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_TRANSPOTTER", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
   # B1 profile contract, compiled once per profile.
   @{ Name = "board_profile_st"; Src = @("Src/board_profile.c");
      Test = "test/board_profile_test.c"; Inc = @("test/hal_model");
@@ -142,7 +152,7 @@ foreach ($t in $tests) {
 if (-not $Filter) {
   # M07 trace checks that are PowerShell scripts rather than C executables.
   $self = (Get-Process -Id $PID).Path
-  foreach ($scriptName in @("moe_elf_tests.ps1", "moe_elf_mutation_test.ps1", "config_no_write_tests.ps1")) {
+  foreach ($scriptName in @("moe_elf_tests.ps1", "moe_elf_mutation_test.ps1", "config_no_write_tests.ps1", "config_snapshot_mutation_tests.ps1")) {
     Write-Host ("=== " + [IO.Path]::GetFileNameWithoutExtension($scriptName) + " ===")
     & $self -NoProfile -File (Join-Path $PSScriptRoot $scriptName)
     if ($LASTEXITCODE -ne 0) { $failed++ }

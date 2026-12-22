@@ -30,8 +30,12 @@ typedef struct {
 typedef struct {
   uint8_t input_count;
   uint16_t write_key;
-  int16_t i_max;
+  int16_t i_max;                    /* left limit, kept for B3 compatibility */
   int16_t n_max;
+  int16_t i_max_left;
+  int16_t i_max_right;
+  int16_t n_max_left;
+  int16_t n_max_right;
   uint8_t input_typ[CONFIG_STORE_MAX_INPUTS][2];
   int16_t input_min[CONFIG_STORE_MAX_INPUTS][2];
   int16_t input_mid[CONFIG_STORE_MAX_INPUTS][2];
@@ -58,6 +62,9 @@ typedef enum {
   CONFIG_STORE_STATUS_UNINITIALIZED = 0,
   CONFIG_STORE_STATUS_EMPTY,
   CONFIG_STORE_STATUS_LEGACY_CANDIDATE,
+  CONFIG_STORE_STATUS_NEW_VALID,
+  CONFIG_STORE_STATUS_INTERRUPTED,
+  CONFIG_STORE_STATUS_MIGRATION_REQUIRED,
   CONFIG_STORE_STATUS_AMBIGUOUS,
   CONFIG_STORE_STATUS_INVALID
 } config_store_status_t;

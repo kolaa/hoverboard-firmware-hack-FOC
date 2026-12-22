@@ -52,6 +52,7 @@ Src/power_output_runtime.c \
 Src/arm_intent.c \
 Src/transpotter_control.c \
 Src/config_store.c \
+Src/config_snapshot.c \
 Src/config_inspector.c \
 Src/config_flash_read.c \
 Src/control_rx.c \

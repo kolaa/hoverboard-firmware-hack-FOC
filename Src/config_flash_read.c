@@ -26,3 +26,12 @@ int config_flash_read_word(void *ctx, uint32_t address, uint16_t *value) {
   *value = *(volatile uint16_t *)(uintptr_t)address;
   return 0;
 }
+
+void config_flash_read_uid(uint8_t uid[12]) {
+#if defined(STM32F103xE)
+  const volatile uint8_t *p = (const volatile uint8_t *)0x1FFFF7E8u;
+  for (unsigned i = 0; i < 12u; i++) uid[i] = p[i];
+#else
+  for (unsigned i = 0; i < 12u; i++) uid[i] = 0u;
+#endif
+}

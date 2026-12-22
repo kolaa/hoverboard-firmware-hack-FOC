@@ -394,8 +394,10 @@ int configLoad(void) {
         printf("Using the configuration from EEprom\r\n");
       #endif
       /* Complete validated snapshot: apply both motors and all channels at once. */
-      rtP_Left.i_max = rtP_Right.i_max = snap.i_max;
-      rtP_Left.n_max = rtP_Right.n_max = snap.n_max;
+      rtP_Left.i_max = snap.i_max_left;
+      rtP_Right.i_max = snap.i_max_right;
+      rtP_Left.n_max = snap.n_max_left;
+      rtP_Right.n_max = snap.n_max_right;
       for (uint8_t i=0; i<snap.input_count; i++) {
         input1[i].typ = snap.input_typ[i][0];
         input1[i].min = snap.input_min[i][0];

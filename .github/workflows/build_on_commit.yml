@@ -55,6 +55,9 @@ jobs:
     - name: EEPROM host tests
       shell: pwsh
       run: ./test/run_host_tests.ps1 -Filter config_
+    - name: EEPROM snapshot mutation tests
+      shell: pwsh
+      run: ./test/config_snapshot_mutation_tests.ps1
     - name: Firmware layout check (mandatory images)
       shell: pwsh
       run: |
