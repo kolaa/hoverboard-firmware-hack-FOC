@@ -10,6 +10,7 @@
 #include "board_startup.h"
 #include "power_output.h"
 #include "power_output_runtime.h"
+#include "timer_flags.h"
 
 volatile int pwml;
 volatile int pwmr;
@@ -44,11 +45,8 @@ static power_output_inputs_t valid_inputs(void) {
 }
 
 static void both_updates(void) {
-  /* Real update event: preloaded CCRs become active and UIF is set. The
-   * runtime clears UIF with a write of ~UIF, which on real hardware leaves
-   * the other rc_w0 flags unchanged. */
-  TIM1->SR = 0;
-  TIM8->SR = 0;
+  /* Real update event: preloaded CCRs become active and UIF is set. Do not
+   * zero SR here: that would destroy a previously raised break flag. */
   model_timer_update_event(TIM1);
   model_timer_update_event(TIM8);
 }
@@ -324,6 +322,88 @@ int main(void) {
   PowerOutput_FocStep(&in);
   PowerOutput_FocStep(&in);
   expect(moe_both(), "RepeatedLegitimateChopStillRecovers");
+
+  /* B2-17: a break flag must block MOE everywhere, not only on an ARMED loss. */
+  in = valid_inputs();
+  PowerOutput_Init();
+  PowerOutput_SetArmGeneration(100);
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);                 /* PREPARE */
+  TIM1->SR |= TIM_SR_BIF;
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(moe_none() && !PowerOutput_Armed() &&
+         PowerOutput_OffCause() == POWER_OFF_CAUSE_HARDWARE_FAULT, "BifBeforeConfirmRight");
+  TIM1->SR = 0;
+
+  PowerOutput_Init();
+  PowerOutput_SetArmGeneration(101);
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  TIM8->SR |= TIM_SR_BIF;
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(moe_none() && !PowerOutput_Armed(), "BifBeforeConfirmLeft");
+  TIM8->SR = 0;
+
+  /* BIF before the first and before the second good frame after a chop. */
+  arm_with(102, &in);
+  PowerOutput_Chop();
+  TIM1->SR |= TIM_SR_BIF;
+  PowerOutput_FocStep(&in);
+  expect(moe_none() && !PowerOutput_Armed(), "BifAfterChopBeforeFirstGoodFrame");
+  TIM1->SR = 0;
+
+  arm_with(103, &in);
+  PowerOutput_Chop();
+  PowerOutput_FocStep(&in);                 /* first good frame */
+  TIM8->SR |= TIM_SR_BIF;
+  PowerOutput_FocStep(&in);                 /* would be the second */
+  expect(moe_none() && !PowerOutput_Armed(), "BifAfterChopBeforeSecondGoodFrame");
+  TIM8->SR = 0;
+
+  arm_with(104, &in);
+  PowerOutput_Chop();
+  TIM1->SR |= TIM_SR_BIF;
+  PowerOutput_Chop();
+  expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_HARDWARE_FAULT, "BifDuringRepeatedChop");
+  TIM1->SR = 0;
+
+  /* BIF survives an ordinary update event and blocks a new intent. */
+  TIM1->SR |= TIM_SR_BIF;
+  model_timer_update_event(TIM1);
+  expect((TIM1->SR & TIM_SR_BIF) != 0, "BifPersistsAcrossUpdateEvent");
+
+  PowerOutput_Init();
+  PowerOutput_SetArmGeneration(105);
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  PowerOutput_SetArmGeneration(106);
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(moe_none() && !PowerOutput_Armed(), "NewIntentCannotEnableWithPendingBif");
+
+  TIM1->SR = 0;
+  PowerOutput_SetArmGeneration(107);
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(PowerOutput_Armed(), "a cleared break flag allows a new intent");
+
+  /* B2-18: clearing UIF preserves the break flag (rc_w0 semantics). */
+  TIM1->SR = TIM_SR_BIF | TIM_SR_UIF;
+  TimerFlags_ClearUif(TIM1);
+  expect((TIM1->SR & TIM_SR_BIF) != 0 && (TIM1->SR & TIM_SR_UIF) == 0,
+         "ClearUifPreservesBreakFlag");
+  TIM1->SR = 0;
 
 #ifdef POWER_OUTPUT_TEST_HOOKS
   /* B2-11: a persistent MOE clear readback failure is terminal. */

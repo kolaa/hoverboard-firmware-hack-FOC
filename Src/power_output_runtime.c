@@ -3,6 +3,7 @@
 #include "power_output.h"
 #include "power_output_runtime.h"
 #include "board_safety.h"
+#include "timer_flags.h"
 
 /* Commands owned by the FOC module. */
 extern volatile int pwml;
@@ -13,6 +14,8 @@ static power_output_t g;
 static uint32_t maxMoeOnGapCycles;
 static uint32_t maxMoeOffGapCycles;
 static uint8_t terminalMoeFault;
+
+static int hardware_fault_present(void);
 
 #ifdef POWER_OUTPUT_TEST_HOOKS
 static int clearFailRemaining;
@@ -153,7 +156,8 @@ void PowerOutput_Chop(void) {
   int hardwareCause = (cause == POWER_OFF_CAUSE_HARDWARE_FAULT ||
                        cause == POWER_OFF_CAUSE_UNEXPECTED);
 
-  if (aoe || hwBreak || hardwareCause || (armed && (!moeMatches || !permissionCurrent))) {
+  if (hardware_fault_present() || aoe || hwBreak || hardwareCause ||
+      (armed && (!moeMatches || !permissionCurrent))) {
     power_off_cause_t c = (aoe || hwBreak || cause == POWER_OFF_CAUSE_HARDWARE_FAULT)
                           ? POWER_OFF_CAUSE_HARDWARE_FAULT : POWER_OFF_CAUSE_UNEXPECTED;
     power_output_note_unexpected(&g, c);
@@ -212,10 +216,20 @@ uint32_t PowerOutput_Generation(void) { return g.generation; }
 uint32_t PowerOutput_MaxMoeGapCycles(void) { return maxMoeOnGapCycles; }
 uint32_t PowerOutput_MaxMoeOffGapCycles(void) { return maxMoeOffGapCycles; }
 
+/* One place for every hardware fault source: AOE, break flag, terminal MOE
+ * failure and the B1 hardware latch. */
+static int hardware_fault_present(void) {
+  if (((RIGHT_TIM->BDTR | LEFT_TIM->BDTR) & TIM_BDTR_AOE) != 0) return 1;
+  if (((RIGHT_TIM->SR | LEFT_TIM->SR) & TIM_SR_BIF) != 0) return 1;
+  if (terminalMoeFault) return 1;
+  if (board_safety_outputs_inhibited()) return 1;
+  return 0;
+}
+
 void PowerOutput_FocStep(const power_output_inputs_t *in) {
-  /* AOE must never be set: nobody is allowed to hand the bridges back to the
-   * timer automatically. */
-  if (((RIGHT_TIM->BDTR | LEFT_TIM->BDTR) & TIM_BDTR_AOE) != 0) {
+  /* AOE/BIF must never be present: nobody may hand the bridges back to the
+   * timer automatically, and a break event is a hardware fault. */
+  if (hardware_fault_present()) {
     power_output_note_unexpected(&g, POWER_OFF_CAUSE_HARDWARE_FAULT);
     (void)moe_force_off();
     return;
@@ -235,8 +249,8 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
   }
 
   uint8_t rightUpdate = 0, leftUpdate = 0;
-  if (RIGHT_TIM->SR & TIM_SR_UIF) { rightUpdate = 1; RIGHT_TIM->SR &= ~TIM_SR_UIF; }
-  if (LEFT_TIM->SR  & TIM_SR_UIF) { leftUpdate  = 1; LEFT_TIM->SR  &= ~TIM_SR_UIF; }
+  if (RIGHT_TIM->SR & TIM_SR_UIF) { rightUpdate = 1; TimerFlags_ClearUif(RIGHT_TIM); }
+  if (LEFT_TIM->SR  & TIM_SR_UIF) { leftUpdate  = 1; TimerFlags_ClearUif(LEFT_TIM); }
 
   uint32_t gen = g.generation;
   power_output_action_t action = power_output_step(&g, in, gen, rightUpdate, leftUpdate);
@@ -264,8 +278,8 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
       write_safe_ccrs();
       /* Drop any update event that happened before or during the safe write:
        * only a UEV strictly after this point may confirm the CCR set. */
-      RIGHT_TIM->SR &= ~TIM_SR_UIF;
-      LEFT_TIM->SR  &= ~TIM_SR_UIF;
+      TimerFlags_ClearUif(RIGHT_TIM);
+      TimerFlags_ClearUif(LEFT_TIM);
       uint32_t primask = primask_save();
       (void)moe_force_off();
       primask_restore(primask);
@@ -276,7 +290,8 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
       int ok = power_output_generation_is_current(&g, gen) &&
                g.state == POWER_OUTPUT_PREPARING &&
                g.sawRightUpdate && g.sawLeftUpdate &&
-               !board_safety_outputs_inhibited();
+               !board_safety_outputs_inhibited() &&
+               !hardware_fault_present();
       if (ok) {
         pwml = 0;
         pwmr = 0;
@@ -304,7 +319,8 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
         uint32_t primask = primask_save();
         if (power_output_generation_is_current(&g, gen) &&
             power_output_off_cause(&g) == POWER_OFF_CAUSE_CURRENT_LIMIT &&
-            !board_safety_outputs_inhibited()) {
+            !board_safety_outputs_inhibited() &&
+            !hardware_fault_present()) {
           int ok = moe_write_both(1);
           if (ok && power_output_moe_readback_ok(1,
                   (RIGHT_TIM->BDTR & TIM_BDTR_MOE) != 0,

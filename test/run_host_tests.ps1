@@ -27,7 +27,7 @@ $tests = @(
   # B1 profile contract, compiled once per profile.
   @{ Name = "board_profile_st"; Src = @("Src/board_profile.c");
      Test = "test/board_profile_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC") },
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
   @{ Name = "board_profile_gd"; Src = @("Src/board_profile.c");
      Test = "test/board_profile_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_GD_RE") },
@@ -42,7 +42,7 @@ $tests = @(
   @{ Name = "transpotter_control";
      Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/arm_intent.c", "Src/transpotter_control.c", "test/hal_model/hal_model.c");
      Test = "test/transpotter_control_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_TRANSPOTTER", "-DBOARD_PROFILE_USART_ST_RC",
+     Cflags = @("-DVARIANT_TRANSPOTTER", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   @{ Name = "power_output";   Src = @("Src/power_output.c");
      Test = "test/power_output_test.c" },
@@ -50,36 +50,36 @@ $tests = @(
      Test = "test/b2_integration_test.c" },
   @{ Name = "gpio_order";     Src = @("Src/setup.c", "Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
      Test = "test/gpio_order_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   @{ Name = "moe_owner_hw";   Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/board_startup.c", "Src/board_profile.c", "test/hal_model/hal_model.c");
      Test = "test/moe_owner_hw_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC") },
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
   @{ Name = "moe_owner_diag"; Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/board_startup.c", "Src/board_profile.c", "test/hal_model/hal_model.c");
      Test = "test/moe_owner_hw_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DBOARD_DIAGNOSTIC_IMAGE=1") },
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL", "-DBOARD_DIAGNOSTIC_IMAGE=1") },
   @{ Name = "moe_clear_fail"; Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/board_startup.c", "Src/board_profile.c", "test/hal_model/hal_model.c");
      Test = "test/moe_owner_hw_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DPOWER_OUTPUT_TEST_HOOKS") },
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL", "-DPOWER_OUTPUT_TEST_HOOKS") },
   @{ Name = "power_stage";    Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "Src/power_stage.c", "test/hal_model/hal_model.c");
      Test = "test/power_stage_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   # Independent HS/LS levels and a confirmed per-MCU semantics choice.
   @{ Name = "power_stage_levels"; Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "Src/power_stage.c", "test/hal_model/hal_model.c");
      Test = "test/power_stage_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL",
                 "-DPOWER_STAGE_HS_GATE_OFF_LEVEL=0", "-DPOWER_STAGE_LS_GATE_OFF_LEVEL=1",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   @{ Name = "power_stage_semantics"; Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "Src/power_stage.c", "test/hal_model/hal_model.c");
      Test = "test/power_stage_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL",
                 "-DPOWER_STAGE_HW_CONFIRMED=1",
                 "-DPOWER_STAGE_CONFIRMED_OUTPUT_SEMANTICS=POWER_STAGE_SEMANTICS_POLARITY_APPLIED",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   @{ Name = "startup_clock";   Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
      Test = "test/startup_clock_test.c"; Inc = @("test/hal_model");
-     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") }
 )
 
