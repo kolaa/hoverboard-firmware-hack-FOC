@@ -1573,14 +1573,19 @@ void usart2_rx_recover(void) {
   #if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
   usart2_parserSetup();
   #endif
-  if (HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, rx_buffer_L_len) == HAL_OK) {
+  int started = (HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, rx_buffer_L_len) == HAL_OK);
+  if (started) {
     UART_DisableRxErrors(&huart2);
-    #if defined(CONTROL_SERIAL_USART2)
-    ControlRx_Open(&usart2_ctrlRx);      // fresh boundary after the restart
-    #endif
   } else {
     usart2_rx_error = 1;                 // retry in the next main loop
   }
+  #if defined(CONTROL_SERIAL_USART2)
+  if (started) ControlRx_Open(&usart2_ctrlRx); else ControlRx_Close(&usart2_ctrlRx);
+  /* A restart is a new boundary: the old ARM/neutral permission is void. */
+  inputControlRxRecover(&controlPermission, started);
+  resetNeutralConfirmation();
+  armRequested = 0;
+  #endif
 }
 #endif
 
@@ -1595,14 +1600,19 @@ void usart3_rx_recover(void) {
   #if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
   usart3_parserSetup();
   #endif
-  if (HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, rx_buffer_R_len) == HAL_OK) {
+  int started = (HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, rx_buffer_R_len) == HAL_OK);
+  if (started) {
     UART_DisableRxErrors(&huart3);
-    #if defined(CONTROL_SERIAL_USART3)
-    ControlRx_Open(&usart3_ctrlRx);      // fresh boundary after the restart
-    #endif
   } else {
     usart3_rx_error = 1;                 // retry in the next main loop
   }
+  #if defined(CONTROL_SERIAL_USART3)
+  if (started) ControlRx_Open(&usart3_ctrlRx); else ControlRx_Close(&usart3_ctrlRx);
+  /* A restart is a new boundary: the old ARM/neutral permission is void. */
+  inputControlRxRecover(&controlPermission, started);
+  resetNeutralConfirmation();
+  armRequested = 0;
+  #endif
 }
 #endif
 

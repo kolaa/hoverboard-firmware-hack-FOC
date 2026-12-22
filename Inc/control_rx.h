@@ -47,4 +47,9 @@ int ControlRx_ArmAllowed(const ControlRx *rx);
  * permission state. Returns 1 if the transport started. */
 int inputControlRxStart(ControlRx *rx, const ControlRxIo *io, void *ctx);
 
+/* UART/DMA recovery: a restart is a new boundary and invalidates the previous
+ * permission until a fresh valid CONTROL frame arrives. A failed restart
+ * closes the gate. */
+void inputControlRxRecover(ControlRx *rx, int transportStarted);
+
 #endif /* CONTROL_RX_H */

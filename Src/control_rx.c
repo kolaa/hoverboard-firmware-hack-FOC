@@ -52,3 +52,11 @@ int inputControlRxStart(ControlRx *rx, const ControlRxIo *io, void *ctx) {
   if (io->resetPermission) io->resetPermission(ctx);
   return started;
 }
+
+void inputControlRxRecover(ControlRx *rx, int transportStarted) {
+  if (transportStarted) {
+    ControlRx_Open(rx);     /* new generation, haveValidControlFrame = 0 */
+  } else {
+    ControlRx_Close(rx);
+  }
+}
