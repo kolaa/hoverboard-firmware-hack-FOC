@@ -509,6 +509,16 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
             </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -1118,6 +1128,16 @@
               <FileName>power_stage.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -1798,6 +1818,16 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
             </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -2476,6 +2506,16 @@
               <FileName>power_stage.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -3156,6 +3196,16 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
             </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -3834,6 +3884,16 @@
               <FileName>power_stage.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -4514,6 +4574,16 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
             </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5193,6 +5263,16 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
             </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5802,6 +5882,16 @@
               <FileName>power_stage.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -6413,6 +6503,16 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
             </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -7022,6 +7122,16 @@
               <FileName>power_stage.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_output_runtime.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
           </Files>
         </Group>
