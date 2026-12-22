@@ -171,6 +171,18 @@ static void test_p_subcases(void) {
   setup(&g_image, true);
   expect_lockout(BOOT_REASON_INVALID_PAIR);
 
+  /* P/P with commit 0 untouched but commit 1 partial: commit 1 cannot start
+   * before commit 0 completes. */
+  memcpy(c0, expected, sizeof(c0));
+  c0[30] = 0xFF;
+  c0[31] = 0xFF;
+  memcpy(c1, expected, sizeof(c1));
+  c1[30] = 0x5A;
+  c1[31] = 0xFF;
+  write_pair(&g_image, 0, 2, c0, c1);
+  setup(&g_image, true);
+  expect_lockout(BOOT_REASON_INVALID_PAIR);
+
   /* P/P where the first copy has an incomplete body: impossible. */
   memcpy(c0, expected, sizeof(c0));
   memset(c0 + 10, 0xFF, sizeof(c0) - 10);
@@ -529,6 +541,30 @@ static void test_arithmetic_rejects_before_narrowing(void) {
   CHECK(!boot_journal_counter_allowed(0xFFFFFFFCu, 3, &counter));
 }
 
+static void test_read_errors(void) {
+  /* A header read failure is an I/O error, not an empty bank. */
+  fixture_clear(&g_image);
+  fixture_write_header(&g_image, 0, 1, 0, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 1, 1, 1, 1, BOOT_COMMIT_VALUE);
+  setup(&g_image, true);
+  flash_inject_io_error(&g_flash, FLASH_OP_READ, 0, 0, 1);
+  expect_lockout(BOOT_REASON_IO_ERROR);
+
+  /* An entry read failure inside the active bank. */
+  setup(&g_image, true);
+  flash_inject_io_error(&g_flash, FLASH_OP_READ, 0, BOOT_SLOT_SIZE, 1);
+  expect_lockout(BOOT_REASON_IO_ERROR);
+
+  /* A read failure during the predecessor scan must surface as I/O, not be
+   * folded into "predecessor not proven" (ambiguous transfer). */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  setup(&g_image, true);
+  flash_inject_io_error(&g_flash, FLASH_OP_READ, 0, BOOT_SLOT_SIZE, 1);
+  expect_lockout(BOOT_REASON_IO_ERROR);
+}
+
 int test_recovery_run(void) {
   int start = test_failures;
   test_oracle_against_literals();
@@ -539,5 +575,6 @@ int test_recovery_run(void) {
   test_sequence_fixtures();
   test_counter_boundaries();
   test_arithmetic_rejects_before_narrowing();
+  test_read_errors();
   return test_failures - start;
 }

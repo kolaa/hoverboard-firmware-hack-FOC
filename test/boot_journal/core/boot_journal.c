@@ -137,13 +137,15 @@ static bool pair_consumed(const uint8_t a[BOOT_SLOT_SIZE], const uint8_t b[BOOT_
     if (!body_full(a, expected)) {
       return false; /* the first copy must carry the full body */
     }
-    if (get_u16(a + 30) != 0xFFFF) {
-      /* commit 0 started: both bodies complete and equal, commit 1 untouched */
-      if (!body_full(b, expected) || memcmp(a, b, 30) != 0 || get_u16(b + 30) != 0xFFFF) {
-        return false;
-      }
+    uint16_t commit_a = get_u16(a + 30);
+    uint16_t commit_b = get_u16(b + 30);
+    if (commit_a == 0xFFFF) {
+      /* commit 1 cannot start before commit 0: the fixed order is
+       * body0, body1, verify, commit0, commit1. */
+      return commit_b == 0xFFFF;
     }
-    return true;
+    /* commit 0 started: both bodies complete and equal, commit 1 untouched */
+    return body_full(b, expected) && memcmp(a, b, 30) == 0 && commit_b == 0xFFFF;
   }
   if (ca == BOOT_COPY_V && cb == BOOT_COPY_P) {
     /* both bodies complete and equal; only commit 1 is unfinished */
@@ -208,26 +210,30 @@ static boot_reason_t scan_entries(boot_journal_t *j, int bank, uint32_t generati
 }
 
 /* A predecessor is proven when its header is the exact immediate predecessor,
- * every slot is used and at least one committed pair exists. */
-static bool predecessor_proven(boot_journal_t *j, int other, const bank_header_t *h_active,
-                               const bank_header_t *h_other) {
+ * every slot is used and at least one committed pair exists. Returns an I/O
+ * error unchanged so the caller can give it priority over ambiguity. */
+static boot_reason_t check_predecessor(boot_journal_t *j, int other, const bank_header_t *h_active,
+                                       const bank_header_t *h_other, bool *proven) {
+  *proven = false;
   if (!h_other->present) {
-    return false;
+    return BOOT_REASON_NONE;
   }
   if ((uint64_t)h_other->generation + 1 != (uint64_t)h_active->generation) {
-    return false;
+    return BOOT_REASON_NONE;
   }
   if ((uint64_t)h_other->previous_limit + 63 != (uint64_t)h_active->previous_limit) {
-    return false;
+    return BOOT_REASON_NONE;
   }
   entry_scan_t es;
-  if (scan_entries(j, other, h_other->generation, h_other->previous_limit, &es) != BOOT_REASON_NONE) {
-    return false;
+  boot_reason_t reason = scan_entries(j, other, h_other->generation, h_other->previous_limit, &es);
+  if (reason != BOOT_REASON_NONE) {
+    return reason;
   }
   if (es.invalid_reason != BOOT_REASON_NONE || es.hole || es.counter_exhausted) {
-    return false;
+    return BOOT_REASON_NONE;
   }
-  return es.last_used == BOOT_ENTRY_SLOTS && es.pair_count >= 1;
+  *proven = es.last_used == BOOT_ENTRY_SLOTS && es.pair_count >= 1;
+  return BOOT_REASON_NONE;
 }
 
 static boot_reason_t bank_erased_state(boot_journal_t *j, int bank, bool *erased) {
@@ -412,9 +418,17 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
         lockout(out, BOOT_REASON_EMPTY_UNPROVISIONED);
         return;
       }
-    } else if (!predecessor_proven(j, other, &h[active], &h[other])) {
-      lockout(out, BOOT_REASON_AMBIGUOUS_TRANSFER);
-      return;
+    } else {
+      bool proven = false;
+      boot_reason_t pr = check_predecessor(j, other, &h[active], &h[other], &proven);
+      if (pr != BOOT_REASON_NONE) {
+        lockout(out, pr);
+        return;
+      }
+      if (!proven) {
+        lockout(out, BOOT_REASON_AMBIGUOUS_TRANSFER);
+        return;
+      }
     }
     uint32_t counter;
     if (!boot_journal_counter_allowed(h[active].previous_limit, (uint32_t)next_slot, &counter)) {
@@ -442,7 +456,13 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
       return;
     }
     (void)next_generation;
-    if (!predecessor_proven(j, other, &h[active], &h[other])) {
+    bool proven = false;
+    boot_reason_t pr = check_predecessor(j, other, &h[active], &h[other], &proven);
+    if (pr != BOOT_REASON_NONE) {
+      lockout(out, pr);
+      return;
+    }
+    if (!proven) {
       bool erased = false;
       boot_reason_t r = bank_erased_state(j, other, &erased);
       if (r != BOOT_REASON_NONE) {
