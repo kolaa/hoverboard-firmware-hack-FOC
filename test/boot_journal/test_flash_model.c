@@ -179,6 +179,28 @@ static void test_erase_semantics(void) {
   CHECK_EQ(f->erase_count[1], 0u);
 }
 
+static void test_journal_overflow_and_cumulative_erase(void) {
+  flash_t *f = &g_flash;
+  flash_init(f, 0xFF);
+  flash_reset_journal(f);
+  f->journal_len = FLASH_JOURNAL_CAPACITY;
+  CHECK_EQ(flash_program16(f, 0, 0, 0x1234), FLASH_OK);
+  CHECK(f->journal_overflow); /* the operation happened but its trace was dropped */
+  flash_reset_journal(f);
+  CHECK(!f->journal_overflow);
+  CHECK_EQ(f->journal_len, 0u);
+
+  /* Erase statistics: per-trace counters reset, cumulative counters do not. */
+  CHECK_EQ(flash_erase_page(f, 1), FLASH_OK);
+  flash_reset_journal(f);
+  CHECK_EQ(f->erase_count[1], 0u);
+  CHECK_EQ(f->cumulative_erase_count[1], 1u);
+  CHECK_EQ(flash_erase_page(f, 1), FLASH_OK);
+  CHECK_EQ(f->erase_count[1], 1u);
+  CHECK_EQ(f->cumulative_erase_count[1], 2u);
+  CHECK_EQ(f->cumulative_erase_count[0], 0u);
+}
+
 int test_flash_model_run(void) {
   int start = test_failures;
   test_bounds_and_alignment();
@@ -189,5 +211,6 @@ int test_flash_model_run(void) {
   test_journal_records_operations();
   test_image_survives_reset();
   test_erase_semantics();
+  test_journal_overflow_and_cumulative_erase();
   return test_failures - start;
 }

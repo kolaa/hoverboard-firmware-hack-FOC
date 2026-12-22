@@ -56,6 +56,7 @@ typedef struct {
   uint32_t previous_limit;
   int last_used_slot;    /* -1 when nothing is used */
   uint32_t next_counter; /* meaningful for APPEND/ROTATE/CONTINUE_TRANSFER */
+  int erase_target_page; /* -1 none, otherwise the physical page allowed to be erased next */
   boot_plan_t plan;
   bool valid;            /* true only together with BOOT_STATUS_OK */
 } boot_inspect_t;

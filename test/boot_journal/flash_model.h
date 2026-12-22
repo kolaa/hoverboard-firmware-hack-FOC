@@ -45,8 +45,10 @@ typedef struct {
   uint8_t pages[FLASH_PAGE_COUNT][FLASH_PAGE_SIZE];
   flash_journal_entry_t journal[FLASH_JOURNAL_CAPACITY];
   size_t journal_len;
+  bool journal_overflow; /* an operation was dropped: the journal is no longer complete */
   unsigned op_count[FLASH_OP_KIND_COUNT];
   unsigned erase_count[FLASH_PAGE_COUNT];
+  unsigned cumulative_erase_count[FLASH_PAGE_COUNT]; /* survives flash_reset_journal */
 
   /* One-shot fault injection. */
   int fail_op;     /* flash_op_t, or -1 */

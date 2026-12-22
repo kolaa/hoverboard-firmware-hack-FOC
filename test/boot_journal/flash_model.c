@@ -19,6 +19,8 @@ static void journal_add(flash_t *f, flash_op_t op, int page, int offset, uint16_
     e->offset = (uint16_t)offset;
     e->value = value;
     e->result = (uint8_t)result;
+  } else {
+    f->journal_overflow = true;
   }
 }
 
@@ -131,6 +133,7 @@ flash_result_t flash_erase_page(flash_t *f, int page) {
   }
   memset(f->pages[page], 0xFF, FLASH_PAGE_SIZE);
   f->erase_count[page]++;
+  f->cumulative_erase_count[page]++;
   journal_add(f, FLASH_OP_ERASE, page, 0, 0xFFFF, FLASH_OK);
   return FLASH_OK;
 }
@@ -164,8 +167,10 @@ bool flash_image_is_all(const flash_image_t *img, uint8_t value) {
 
 void flash_reset_journal(flash_t *f) {
   f->journal_len = 0;
+  f->journal_overflow = false;
   memset(f->op_count, 0, sizeof(f->op_count));
   memset(f->erase_count, 0, sizeof(f->erase_count));
+  /* cumulative_erase_count deliberately survives: the long campaign needs it. */
 }
 
 size_t flash_journal_count(const flash_t *f, int op) {

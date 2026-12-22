@@ -52,6 +52,7 @@ typedef struct {
   bool empty;
   uint32_t generation;
   uint32_t previous_limit;
+  boot_copy_state_t copy_state[2];
 } bank_header_t;
 
 static boot_reason_t read_header(boot_journal_t *j, int bank, bank_header_t *out) {
@@ -67,6 +68,8 @@ static boot_reason_t read_header(boot_journal_t *j, int bank, bank_header_t *out
   boot_record_error_t e1 = BOOT_RECORD_OK;
   boot_copy_state_t s0 = boot_record_header_state(c0, &j->binding, &d0, &e0);
   boot_copy_state_t s1 = boot_record_header_state(c1, &j->binding, &d1, &e1);
+  out->copy_state[0] = s0;
+  out->copy_state[1] = s1;
 
   if (s0 == BOOT_COPY_E && s1 == BOOT_COPY_E) {
     out->empty = true;
@@ -92,6 +95,15 @@ static boot_reason_t read_header(boot_journal_t *j, int bank, bank_header_t *out
   return BOOT_REASON_BAD_HEADER;
 }
 
+/* A V/E header pair means an erase was interrupted: page 0 already erased,
+ * page 1 still holds the old image. Only page 1 may be erased next. */
+static int ambiguous_erase_target(const bank_header_t *h, int bank) {
+  if (h->copy_state[0] == BOOT_COPY_E && h->copy_state[1] == BOOT_COPY_V) {
+    return page_of(bank, 1);
+  }
+  return -1;
+}
+
 /* Bank A must hold odd generations, bank B even ones. previous_limit is the
  * service boundary 63*(generation-1), computed in uint64. */
 static bool header_consistent(const bank_header_t *h, int bank) {
@@ -114,6 +126,7 @@ typedef struct {
   bool hole;
   bool counter_exhausted;
   int exhausted_slot;
+  bool beyond_range_data;
   boot_reason_t invalid_reason;
 } entry_scan_t;
 
@@ -131,7 +144,8 @@ static bool body_full(const uint8_t slot[BOOT_SLOT_SIZE], const uint8_t expected
 static bool pair_consumed(const uint8_t a[BOOT_SLOT_SIZE], const uint8_t b[BOOT_SLOT_SIZE],
                           const uint8_t expected[BOOT_SLOT_SIZE], boot_copy_state_t ca, boot_copy_state_t cb) {
   if (ca == BOOT_COPY_P && cb == BOOT_COPY_E) {
-    return true;
+    /* commit 0 cannot start while copy 1 is still erased: body1 comes first */
+    return get_u16(a + 30) == 0xFFFF;
   }
   if (ca == BOOT_COPY_P && cb == BOOT_COPY_P) {
     if (!body_full(a, expected)) {
@@ -171,6 +185,21 @@ static boot_reason_t scan_entries(boot_journal_t *j, int bank, uint32_t generati
     if (counter64 > 0xFFFFFFFEull) {
       out->counter_exhausted = true; /* no number left from this slot on */
       out->exhausted_slot = slot;
+      /* Nothing may be written beyond the representable range: any data
+       * there is impossible geometry, not a usable journal. */
+      if (!boot_slot_is_erased(a) || !boot_slot_is_erased(b)) {
+        out->beyond_range_data = true;
+      }
+      for (int rest = slot + 1; rest <= BOOT_ENTRY_SLOTS; rest++) {
+        uint8_t r0[BOOT_SLOT_SIZE];
+        uint8_t r1[BOOT_SLOT_SIZE];
+        if (!read_slot(j, page_of(bank, 0), rest, r0) || !read_slot(j, page_of(bank, 1), rest, r1)) {
+          return BOOT_REASON_IO_ERROR;
+        }
+        if (!boot_slot_is_erased(r0) || !boot_slot_is_erased(r1)) {
+          out->beyond_range_data = true;
+        }
+      }
       return BOOT_REASON_NONE;
     }
     boot_record_fields_t expected_fields = {
@@ -300,7 +329,14 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
   memset(out, 0, sizeof(*out));
   out->bank = -1;
   out->last_used_slot = -1;
+  out->erase_target_page = -1;
   out->plan = BOOT_PLAN_LOCKOUT;
+
+  /* installation_id 0 and 0xFFFFFFFF are reserved: never even scan with them. */
+  if (j->binding.installation_id == 0 || j->binding.installation_id == 0xFFFFFFFFu) {
+    lockout(out, BOOT_REASON_WRONG_BINDING);
+    return;
+  }
 
   bank_header_t h[2];
   boot_reason_t hr[2];
@@ -319,6 +355,14 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
   int present = (h[0].present ? 1 : 0) + (h[1].present ? 1 : 0);
   if (present == 0) {
     if (hr[0] == BOOT_REASON_AMBIGUOUS_TRANSFER || hr[1] == BOOT_REASON_AMBIGUOUS_TRANSFER) {
+      for (int bank = 0; bank < 2; bank++) {
+        if (hr[bank] == BOOT_REASON_AMBIGUOUS_TRANSFER) {
+          int target = ambiguous_erase_target(&h[bank], bank);
+          if (target >= 0) {
+            out->erase_target_page = target;
+          }
+        }
+      }
       lockout(out, BOOT_REASON_AMBIGUOUS_TRANSFER);
       return;
     }
@@ -361,6 +405,10 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
       return;
     }
     if (hr[other] == BOOT_REASON_AMBIGUOUS_TRANSFER) {
+      int target = ambiguous_erase_target(&h[other], other);
+      if (target >= 0) {
+        out->erase_target_page = target;
+      }
       lockout(out, BOOT_REASON_AMBIGUOUS_TRANSFER);
       return;
     }
@@ -395,8 +443,19 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
     lockout(out, BOOT_REASON_HOLE);
     return;
   }
+  if (es.beyond_range_data) {
+    lockout(out, BOOT_REASON_BAD_HEADER);
+    return;
+  }
   if (es.counter_exhausted && es.last_used + 1 >= es.exhausted_slot) {
     lockout(out, BOOT_REASON_COUNTER_EXHAUSTED);
+    return;
+  }
+
+  /* The external provisioning witness is required before any permissive
+   * plan, whatever the bank already contains. */
+  if (!j->provisioned) {
+    lockout(out, BOOT_REASON_EMPTY_UNPROVISIONED);
     return;
   }
 
@@ -413,12 +472,7 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
       lockout(out, BOOT_REASON_INVALID_PAIR); /* all slots consumed, no pair */
       return;
     }
-    if (h[active].generation == 1 && h[active].previous_limit == 0) {
-      if (!j->provisioned) {
-        lockout(out, BOOT_REASON_EMPTY_UNPROVISIONED);
-        return;
-      }
-    } else {
+    if (!(h[active].generation == 1 && h[active].previous_limit == 0)) {
       bool proven = false;
       boot_reason_t pr = check_predecessor(j, other, &h[active], &h[other], &proven);
       if (pr != BOOT_REASON_NONE) {
@@ -473,6 +527,9 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
         lockout(out, BOOT_REASON_AMBIGUOUS_TRANSFER);
         return;
       }
+    } else {
+      /* Old predecessor still in the target bank: page 0 must go first. */
+      out->erase_target_page = page_of(other, 0);
     }
     out->status = BOOT_STATUS_OK;
     out->valid = true;
@@ -485,6 +542,20 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
   if (!boot_journal_counter_allowed(h[active].previous_limit, (uint32_t)next_slot, &counter)) {
     lockout(out, BOOT_REASON_COUNTER_EXHAUSTED);
     return;
+  }
+  /* A bank after the first generation only makes sense on top of a fully
+   * proven predecessor, even for an ordinary append. */
+  if (h[active].generation > 1) {
+    bool proven = false;
+    boot_reason_t pr = check_predecessor(j, other, &h[active], &h[other], &proven);
+    if (pr != BOOT_REASON_NONE) {
+      lockout(out, pr);
+      return;
+    }
+    if (!proven) {
+      lockout(out, BOOT_REASON_AMBIGUOUS_TRANSFER);
+      return;
+    }
   }
   out->status = BOOT_STATUS_OK;
   out->valid = true;

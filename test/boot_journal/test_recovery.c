@@ -14,18 +14,23 @@ static flash_t g_flash;
 static boot_journal_t g_journal;
 static flash_image_t g_image;
 
-static void setup(const flash_image_t *image, bool provisioned) {
+static void setup_binding(const flash_image_t *image, const boot_binding_t *binding, bool provisioned) {
   flash_init(&g_flash, 0xFF);
   flash_load_image(&g_flash, image);
   flash_reset_journal(&g_flash);
   boot_storage_t storage = fixture_storage(&g_flash);
-  boot_journal_init(&g_journal, &storage, &FIXTURE_BINDING, provisioned);
+  boot_journal_init(&g_journal, &storage, binding, provisioned);
+}
+
+static void setup(const flash_image_t *image, bool provisioned) {
+  setup_binding(image, &FIXTURE_BINDING, provisioned);
 }
 
 /* inspect is pure: every call must leave the write journal empty. */
 static boot_inspect_t inspect(void) {
   boot_inspect_t r;
   boot_journal_inspect(&g_journal, &r);
+  CHECK(!g_flash.journal_overflow);
   CHECK_EQ(flash_journal_count(&g_flash, FLASH_OP_PROGRAM16), 0u);
   CHECK_EQ(flash_journal_count(&g_flash, FLASH_OP_ERASE), 0u);
   return r;
@@ -450,12 +455,18 @@ static void test_sequence_fixtures(void) {
 
 static void test_counter_boundaries(void) {
   const uint32_t generation = 68174085u; /* 63*(g-1) = 0xFFFFFFFC */
+  const uint32_t pred_gen = 68174084u;
   uint32_t previous_limit = 0;
+  uint32_t pred_limit = 0;
   CHECK(oracle_previous_limit(generation, &previous_limit));
   CHECK_EQ(previous_limit, 0xFFFFFFFCu);
+  CHECK(oracle_previous_limit(pred_gen, &pred_limit));
+  CHECK_EQ(pred_limit, 0xFFFFFFBDu);
 
-  /* F11: slot 1 consumed -> slot 2 yields FE. */
+  /* F11: slot 1 consumed -> slot 2 yields FE. The plan requires the correct
+   * neighbor, so bank B holds the full predecessor. */
   fixture_clear(&g_image);
+  fill_bank_full(&g_image, 1, pred_gen);
   fixture_write_header(&g_image, 0, generation, previous_limit, BOOT_COMMIT_VALUE);
   fixture_write_record(&g_image, 0, 1, generation, 0xFFFFFFFDu, 1, BOOT_COMMIT_VALUE);
   setup(&g_image, true);
@@ -466,8 +477,18 @@ static void test_counter_boundaries(void) {
   setup(&g_image, true);
   expect_lockout(BOOT_REASON_COUNTER_EXHAUSTED);
 
+  /* BJ-5: data beyond the representable range is impossible geometry. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 1, pred_gen);
+  fixture_write_header(&g_image, 0, generation, previous_limit, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 1, generation, 0xFFFFFFFDu, 1, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 63, generation, 0xFFFFFFFFu, 63, BOOT_COMMIT_VALUE);
+  setup(&g_image, true);
+  expect_lockout(BOOT_REASON_BAD_HEADER);
+
   /* F11b: slot 2 visibly consumed (P/E) locks out just the same. */
   fixture_clear(&g_image);
+  fill_bank_full(&g_image, 1, pred_gen);
   fixture_write_header(&g_image, 0, generation, previous_limit, BOOT_COMMIT_VALUE);
   fixture_write_record(&g_image, 0, 1, generation, 0xFFFFFFFDu, 1, BOOT_COMMIT_VALUE);
   {
@@ -484,16 +505,13 @@ static void test_counter_boundaries(void) {
 
   /* F11a: full predecessor with previous_limit 0xFFFFFFBD rotates into the
    * last bank; first id is FD, then FE. */
-  const uint32_t pred_gen = 68174084u;
-  uint32_t pred_limit = 0;
-  CHECK(oracle_previous_limit(pred_gen, &pred_limit));
-  CHECK_EQ(pred_limit, 0xFFFFFFBDu);
   fixture_clear(&g_image);
   fill_bank_full(&g_image, 1, pred_gen);
   setup(&g_image, true);
   expect_ok_bank(BOOT_PLAN_ROTATE, 0xFFFFFFFDu, 1);
 
   fixture_clear(&g_image);
+  fill_bank_full(&g_image, 1, pred_gen);
   fixture_write_header(&g_image, 0, generation, previous_limit, BOOT_COMMIT_VALUE);
   fixture_write_record(&g_image, 0, 1, generation, 0xFFFFFFFDu, 1, BOOT_COMMIT_VALUE);
   setup(&g_image, true);
@@ -507,6 +525,7 @@ static void test_counter_boundaries(void) {
   const uint32_t bad_limits[2] = {0xFFFFFFFEu, 0xFFFFFFFFu};
   for (int i = 0; i < 2; i++) {
     fixture_clear(&g_image);
+    fill_bank_full(&g_image, 1, pred_gen);
     fixture_write_header(&g_image, 0, generation, bad_limits[i], BOOT_COMMIT_VALUE);
     setup(&g_image, true);
     expect_lockout(BOOT_REASON_BAD_HEADER);
@@ -565,6 +584,110 @@ static void test_read_errors(void) {
   expect_lockout(BOOT_REASON_IO_ERROR);
 }
 
+static void test_provisioning_required(void) {
+  /* APPEND */
+  fixture_clear(&g_image);
+  fixture_write_header(&g_image, 0, 1, 0, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 1, 1, 1, 1, BOOT_COMMIT_VALUE);
+  setup(&g_image, false);
+  expect_lockout(BOOT_REASON_EMPTY_UNPROVISIONED);
+
+  /* ROTATE */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  setup(&g_image, false);
+  expect_lockout(BOOT_REASON_EMPTY_UNPROVISIONED);
+
+  /* CONTINUE_TRANSFER */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  setup(&g_image, false);
+  expect_lockout(BOOT_REASON_EMPTY_UNPROVISIONED);
+}
+
+static void test_reserved_installation(void) {
+  const uint32_t reserved[2] = {0u, 0xFFFFFFFFu};
+  boot_binding_t binding = FIXTURE_BINDING;
+  for (int i = 0; i < 2; i++) {
+    binding.installation_id = reserved[i];
+    fixture_clear(&g_image);
+    fixture_write_header_binding(&g_image, 0, &binding, 1, 0, BOOT_COMMIT_VALUE);
+    setup_binding(&g_image, &binding, true);
+    expect_lockout(BOOT_REASON_WRONG_BINDING);
+  }
+}
+
+static void test_commit_order(void) {
+  /* P/E where commit 0 is a partial write (0xA55B): copy 1 is still erased,
+   * so commit 0 cannot have started. */
+  fixture_clear(&g_image);
+  fixture_write_header(&g_image, 0, 1, 0, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 1, 1, 1, 1, BOOT_COMMIT_VALUE);
+  uint8_t c0[BOOT_SLOT_SIZE];
+  uint8_t c1[BOOT_SLOT_SIZE];
+  oracle_encode(c0, &FIXTURE_BINDING, BOOT_MAGIC_ENTRY, 1, 2, 2, BOOT_COMMIT_VALUE);
+  c0[30] = 0x5B;
+  c0[31] = 0xA5;
+  memset(c1, 0xFF, sizeof(c1));
+  write_pair(&g_image, 0, 2, c0, c1);
+  setup(&g_image, true);
+  expect_lockout(BOOT_REASON_INVALID_PAIR);
+}
+
+static void test_predecessor_required_on_append(void) {
+  /* The predecessor has a gap: the newer bank cannot be trusted. */
+  fixture_clear(&g_image);
+  fixture_write_header(&g_image, 0, 1, 0, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 1, 1, 1, 1, BOOT_COMMIT_VALUE);
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 1, 1, 2, 64, 1, BOOT_COMMIT_VALUE);
+  setup(&g_image, true);
+  expect_lockout(BOOT_REASON_AMBIGUOUS_TRANSFER);
+
+  /* The predecessor is full but one record is corrupt. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  g_image.pages[0][5 * BOOT_SLOT_SIZE + 24] ^= 0x01;
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 1, 1, 2, 64, 1, BOOT_COMMIT_VALUE);
+  setup(&g_image, true);
+  expect_lockout(BOOT_REASON_AMBIGUOUS_TRANSFER);
+}
+
+static void test_erase_target_page(void) {
+  /* Rotation over a full predecessor: page 0 of the target bank first. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  setup(&g_image, true);
+  boot_inspect_t r = inspect();
+  CHECK_EQ(r.plan, BOOT_PLAN_ROTATE);
+  CHECK_EQ(r.erase_target_page, 0);
+
+  /* Rotation into an already erased bank: nothing to erase. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  setup(&g_image, true);
+  r = inspect();
+  CHECK_EQ(r.plan, BOOT_PLAN_ROTATE);
+  CHECK_EQ(r.erase_target_page, -1);
+
+  /* Interrupted erase: target page 0 erased, page 1 still holds the old
+   * predecessor. Only page 1 may be erased next, and the plan stays locked
+   * until the transfer logic of T5 exists. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  memset(g_image.pages[0], 0xFF, FLASH_PAGE_SIZE);
+  setup(&g_image, true);
+  r = inspect();
+  CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+  CHECK_EQ(r.reason, BOOT_REASON_AMBIGUOUS_TRANSFER);
+  CHECK_EQ(r.erase_target_page, 1);
+  CHECK(!r.valid);
+}
+
 int test_recovery_run(void) {
   int start = test_failures;
   test_oracle_against_literals();
@@ -576,5 +699,10 @@ int test_recovery_run(void) {
   test_counter_boundaries();
   test_arithmetic_rejects_before_narrowing();
   test_read_errors();
+  test_provisioning_required();
+  test_reserved_installation();
+  test_commit_order();
+  test_predecessor_required_on_append();
+  test_erase_target_page();
   return test_failures - start;
 }
