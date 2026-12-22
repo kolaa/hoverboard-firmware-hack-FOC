@@ -60,6 +60,20 @@ flash_result_t flash_read(flash_t *f, int page, int offset, int length, uint8_t 
     journal_add(f, FLASH_OP_READ, page, offset, 0xFFFF, FLASH_ERR_IO);
     return FLASH_ERR_IO;
   }
+  if (f->read_corrupt_armed && f->read_corrupt_count > 0 && f->read_corrupt_page == page &&
+      f->read_corrupt_offset == offset) {
+    if (f->read_corrupt_skip > 0) {
+      f->read_corrupt_skip--;
+    } else {
+      f->read_corrupt_count--;
+      memcpy(out, &f->pages[page][offset], (size_t)length);
+      for (int i = 0; i < length; i++) {
+        out[i] ^= f->read_corrupt_xor;
+      }
+      journal_add(f, FLASH_OP_READ, page, offset, 0xFFFF, FLASH_OK);
+      return FLASH_OK;
+    }
+  }
   if (length > 0) {
     memcpy(out, &f->pages[page][offset], (size_t)length);
   }
@@ -221,6 +235,7 @@ void flash_clear_injections(flash_t *f) {
   f->fail_count = 0;
   f->program_partial_armed = false;
   f->program_lie_armed = false;
+  f->read_corrupt_armed = false;
   f->erase_partial_armed = false;
 }
 
@@ -252,6 +267,15 @@ void flash_inject_program_lie(flash_t *f, int page, int offset, uint16_t stored)
   f->program_lie_page = page;
   f->program_lie_offset = offset;
   f->program_lie_stored = stored;
+}
+
+void flash_inject_read_corruption(flash_t *f, int page, int offset, int skip, int count, uint8_t xor_mask) {
+  f->read_corrupt_armed = true;
+  f->read_corrupt_page = page;
+  f->read_corrupt_offset = offset;
+  f->read_corrupt_skip = skip;
+  f->read_corrupt_count = count;
+  f->read_corrupt_xor = xor_mask;
 }
 
 void flash_inject_erase_mask(flash_t *f, int page, const uint8_t mask[FLASH_PAGE_SIZE]) {

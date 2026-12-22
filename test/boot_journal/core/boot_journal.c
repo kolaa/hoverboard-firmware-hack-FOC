@@ -749,10 +749,10 @@ static boot_reason_t erase_and_verify(boot_journal_t *j, int page) {
   return erased ? BOOT_REASON_NONE : BOOT_REASON_VERIFY_FAILED;
 }
 
-/* Re-reads both source header mirrors and requires them to still describe the
- * exact generation the scan selected. */
-static boot_reason_t source_header_intact(boot_journal_t *j, int bank, uint32_t generation,
-                                          uint32_t previous_limit) {
+/* Re-reads both source header mirrors and re-scans both source pages, requiring
+ * the exact generation the scan selected, a complete bank and intact records. */
+static boot_reason_t source_bank_intact(boot_journal_t *j, int bank, uint32_t generation,
+                                        uint32_t previous_limit) {
   uint8_t c0[BOOT_SLOT_SIZE];
   uint8_t c1[BOOT_SLOT_SIZE];
   if (!read_slot(j, page_of(bank, 0), 0, c0) || !read_slot(j, page_of(bank, 1), 0, c1)) {
@@ -768,6 +768,21 @@ static boot_reason_t source_header_intact(boot_journal_t *j, int bank, uint32_t 
   }
   if (d0.generation != generation || d0.counter != previous_limit || d1.generation != generation ||
       d1.counter != previous_limit) {
+    return BOOT_REASON_AMBIGUOUS_TRANSFER;
+  }
+
+  entry_scan_t es;
+  boot_reason_t r = scan_entries(j, bank, generation, previous_limit, &es);
+  if (r != BOOT_REASON_NONE) {
+    return r;
+  }
+  if (es.invalid_reason != BOOT_REASON_NONE || es.hole) {
+    return BOOT_REASON_AMBIGUOUS_TRANSFER;
+  }
+  if (es.counter_exhausted) {
+    return BOOT_REASON_COUNTER_EXHAUSTED;
+  }
+  if (es.last_used != BOOT_ENTRY_SLOTS || es.pair_count < 1) {
     return BOOT_REASON_AMBIGUOUS_TRANSFER;
   }
   return BOOT_REASON_NONE;
@@ -856,9 +871,9 @@ void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
       return;
     }
 
-    /* Condition 5: the source header must still be exactly what the scan saw
+    /* Condition 5: the source bank must still be exactly what the scan saw
      * before the new header is created. */
-    r = source_header_intact(j, scan.bank, scan.generation, scan.previous_limit);
+    r = source_bank_intact(j, scan.bank, scan.generation, scan.previous_limit);
     if (r != BOOT_REASON_NONE) {
       out->reason = r;
       return;

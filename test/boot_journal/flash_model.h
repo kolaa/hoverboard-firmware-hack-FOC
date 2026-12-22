@@ -67,6 +67,13 @@ typedef struct {
   int program_lie_offset;
   uint16_t program_lie_stored;
 
+  bool read_corrupt_armed;
+  int read_corrupt_page;
+  int read_corrupt_offset;
+  int read_corrupt_skip;
+  int read_corrupt_count;
+  uint8_t read_corrupt_xor;
+
   bool erase_partial_armed;
   int erase_partial_page;
   uint8_t erase_partial_mask[FLASH_PAGE_SIZE];
@@ -99,6 +106,8 @@ void flash_inject_io_error_after(flash_t *f, flash_op_t op, int page, int offset
 void flash_inject_program_result(flash_t *f, int page, int offset, uint16_t observed);
 /* Reports success but stores a different (still reachable) halfword. */
 void flash_inject_program_lie(flash_t *f, int page, int offset, uint16_t stored);
+/* Returns OK but corrupts the data of a read (a lying readback). */
+void flash_inject_read_corruption(flash_t *f, int page, int offset, int skip, int count, uint8_t xor_mask);
 void flash_inject_erase_mask(flash_t *f, int page, const uint8_t mask[FLASH_PAGE_SIZE]);
 
 #endif /* BOOT_JOURNAL_FLASH_MODEL_H */
