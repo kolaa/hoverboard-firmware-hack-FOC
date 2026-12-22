@@ -98,6 +98,10 @@ power_off_cause_t power_output_off_cause(const power_output_t *p);
 void power_output_note_unexpected(power_output_t *p, power_off_cause_t cause);
 void power_output_note_restored(power_output_t *p);
 
+/* The current-limit path cleared MOE: classify it before the owner runs, so a
+ * real chop is restorable and not mistaken for an unexpected loss. */
+void power_output_note_current_limit(power_output_t *p);
+
 /* FOC interrupt: one step with fresh inputs and timer update flags.
  * rightUpdate/leftUpdate are the update-event flags observed this pass. */
 power_output_action_t power_output_step(power_output_t *p, const power_output_inputs_t *in,

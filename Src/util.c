@@ -116,7 +116,7 @@ volatile uint32_t lastValidCommandTick  = 0;  // last validated command received
 volatile uint32_t validCommandCounter   = 0;  // incremented for every validated command
 volatile uint8_t  controlTimeoutLatched = 0;  // control timeout occurred: neutral required to re-arm
 volatile uint8_t  buttonInhibit         = 0;  // power button sequence in progress
-volatile uint32_t armIntentGeneration   = 0;  // logical ARM intent, fences old MOE requests
+ArmIntent         armIntent;                     // logical ARM intent, fences old MOE requests
 
 volatile uint32_t uartErrorCount     = 0;  // UART hardware errors (ORE/FE/NE/PE, DMA)
 volatile uint32_t checksumErrorCount = 0;  // frames rejected because of a bad checksum
@@ -1419,12 +1419,12 @@ static void handleArmCommand(SerialArmCommand *cmd) {
      * permission, then clear both outputs. */
     armRequested = 0;
     enable = 0;
-    armIntentGeneration++;
+    ArmIntent_New(&armIntent);
     PowerOutput_Revoke();
     armCmdLast = ARM_CMD_DISARM;
   } else if (dec.armGranted) {
     armRequested = 1;
-    armIntentGeneration++;             // a new logical ARM intent
+    ArmIntent_New(&armIntent);         // a new logical ARM intent
     armCmdLast   = ARM_CMD_ARM;
     resetNeutralConfirmation();          // renewed neutral confirmation after ARM
   }

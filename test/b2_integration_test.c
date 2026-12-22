@@ -11,6 +11,7 @@
 #include "power_output.h"
 #include "board_safety.h"
 #include "arm_session.h"
+#include "arm_intent.h"
 
 static int failures;
 static void expect(int cond, const char *what) {
@@ -21,8 +22,7 @@ static void expect(int cond, const char *what) {
 static ControlSafety cs;
 static power_output_t po;
 static uint32_t nowMs;
-static uint32_t armGen;
-static int wasArmed;
+static ArmIntent intent;
 static int enable;
 
 static ControlSafetyOutput update(int neutralFrames, int armAllowed, int button,
@@ -43,10 +43,10 @@ static ControlSafetyOutput update(int neutralFrames, int armAllowed, int button,
 }
 
 static void publish(int armed) {
-  if (armed && !wasArmed) armGen++;          /* new logical ARM intent */
-  wasArmed = armed;
   enable = board_safety_allow_enable(armed);
-  power_output_set_arm_generation(&po, armGen);
+  /* Same intent source as the firmware for non-serial variants. */
+  ArmIntent_OnEnable(&intent, (uint8_t)enable);
+  power_output_set_arm_generation(&po, ArmIntent_Current(&intent));
   if (enable) (void)power_output_request(&po);
   else        power_output_revoke(&po);
 }
@@ -77,6 +77,7 @@ int main(void) {
   board_safety_init();
   expect(board_safety_authorize_startup() == 1, "clean board authorization");
   ControlSafety_Init(&cs);
+  ArmIntent_Init(&intent);
   power_output_init(&po);
 
   /* Neutral confirmed + explicit ARM -> ControlSafety armed. */
@@ -119,7 +120,8 @@ int main(void) {
   board_safety_authorize_startup();
   power_output_init(&po);
   ControlSafety_Init(&cs);
-  wasArmed = 0; armGen = 0; enable = 0;
+  ArmIntent_Init(&intent);
+  enable = 0;
   so = update(10, 1, 0, 0, 0, 1, 1);
   publish(so.armed);
   expect(foc_step(1, 1) == POWER_OUTPUT_PREPARE, "button test preparing");
@@ -127,6 +129,22 @@ int main(void) {
   expect(so.armed == 0, "button drops the ARM");
   publish(so.armed);
   expect(!power_output_is_armed(&po), "button change cancels the pending enable");
+
+  /* Non-serial profile: the ARM command is never available, the enable edge
+   * alone must create an intent that reaches ARMED. */
+  board_safety_init();
+  board_safety_authorize_startup();
+  ControlSafety_Init(&cs);
+  ArmIntent_Init(&intent);
+  power_output_init(&po);
+  enable = 0;
+  nowMs += 10;
+  so = update(10, 1, 0, 0, 0, 1, 1);
+  publish(so.armed);
+  (void)foc_step(1, 1);
+  (void)foc_step(1, 1);
+  power_output_mark_armed(&po, po.generation);
+  expect(status() == ARM_STATE_ARMED, "non-serial variant reaches ARMED without an ARM command");
 
   printf(failures ? "b2_integration: %d failure(s)\n" : "b2_integration: all tests passed\n", failures);
   return failures ? 1 : 0;

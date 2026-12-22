@@ -14,6 +14,11 @@ static uint32_t maxMoeOnGapCycles;
 static uint32_t maxMoeOffGapCycles;
 static uint8_t terminalMoeFault;
 
+#ifdef POWER_OUTPUT_TEST_HOOKS
+static int clearFailRemaining;
+void PowerOutput_TestInjectClearFail(int n) { clearFailRemaining = n; }
+#endif
+
 static uint32_t primask_save(void) {
   uint32_t primask = __get_PRIMASK();
   __disable_irq();
@@ -35,6 +40,9 @@ static int moe_write_both(int on) {
     if (gap > maxMoeOnGapCycles) maxMoeOnGapCycles = gap;
     return ((RIGHT_TIM->BDTR & TIM_BDTR_MOE) != 0) && ((LEFT_TIM->BDTR & TIM_BDTR_MOE) != 0);
   }
+#ifdef POWER_OUTPUT_TEST_HOOKS
+  if (clearFailRemaining > 0) { clearFailRemaining--; return 0; }
+#endif
   RIGHT_TIM->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
   uint32_t t0 = DWT->CYCCNT;
   LEFT_TIM->BDTR  &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
@@ -85,7 +93,11 @@ void PowerOutput_Init(void) {
 
 void PowerOutput_SetArmGeneration(uint32_t gen) {
   uint32_t primask = primask_save();
+  uint32_t revokesBefore = g.revokes;
   power_output_set_arm_generation(&g, gen);
+  /* A new intent superseded the pending/armed request: drop MOE in the same
+   * critical section instead of leaving it on for up to one PWM period. */
+  if (g.revokes != revokesBefore) (void)moe_force_off();
   primask_restore(primask);
 }
 
@@ -113,6 +125,14 @@ void PowerOutput_Inhibit(void) {
   primask_restore(primask);
 }
 
+/* Current-limit path: classify the clear before the owner sees it. */
+void PowerOutput_Chop(void) {
+  uint32_t primask = primask_save();
+  power_output_note_current_limit(&g);
+  (void)moe_write_both(0);
+  primask_restore(primask);
+}
+
 void PowerOutput_KeepOff(void) {
   uint32_t primask = primask_save();
   (void)moe_force_off();
@@ -129,10 +149,13 @@ void PowerOutput_FaultTerminal(void) {
   LEFT_TIM->CCR1  = LEFT_TIM->CCR2  = LEFT_TIM->CCR3  = LEFT_TIM->CCR4  = 0;
   pwml = 0;
   pwmr = 0;
-  g.generation++;          /* invalidate every outstanding decision */
+  if (g.generation != 0xFFFFFFFFu) g.generation++;   /* invalidate decisions */
+  if (g.armGeneration > g.revokedThrough) g.revokedThrough = g.armGeneration;
   g.state = POWER_OUTPUT_IDLE;
+  g.armBound = 0;
   g.chopping = 0;
   g.prepared = 0;
+  g.offCause = POWER_OFF_CAUSE_HARDWARE_FAULT;
 }
 
 int PowerOutput_Armed(void) { return power_output_is_armed(&g); }
@@ -191,6 +214,10 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
       pwml = 0;
       pwmr = 0;
       write_safe_ccrs();
+      /* Drop any update event that happened before or during the safe write:
+       * only a UEV strictly after this point may confirm the CCR set. */
+      RIGHT_TIM->SR = (uint16_t)~TIM_SR_UIF;
+      LEFT_TIM->SR  = (uint16_t)~TIM_SR_UIF;
       uint32_t primask = primask_save();
       (void)moe_force_off();
       primask_restore(primask);

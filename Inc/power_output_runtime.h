@@ -20,6 +20,9 @@ void PowerOutput_Revoke(void);
 /* Protective paths (SysTick, fault): invalidate and clear MOE. */
 void PowerOutput_Inhibit(void);
 
+/* Current-limit clear: classify the cause and clear both MOE bits. */
+void PowerOutput_Chop(void);
+
 /* Early-return guard: clear MOE without touching the permission. */
 void PowerOutput_KeepOff(void);
 
@@ -32,6 +35,11 @@ power_off_cause_t PowerOutput_OffCause(void);
 uint32_t PowerOutput_Generation(void);
 uint32_t PowerOutput_MaxMoeGapCycles(void);      /* on direction, two writes */
 uint32_t PowerOutput_MaxMoeOffGapCycles(void);   /* off direction, two writes */
+
+#ifdef POWER_OUTPUT_TEST_HOOKS
+/* Host test only: make the next N MOE clear readbacks fail. */
+void PowerOutput_TestInjectClearFail(int n);
+#endif
 
 /* Called at the end of the FOC interrupt with fresh inputs. */
 void PowerOutput_FocStep(const power_output_inputs_t *in);

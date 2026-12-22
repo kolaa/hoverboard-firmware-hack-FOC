@@ -519,6 +519,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -1138,6 +1143,11 @@
               <FileName>power_output_runtime.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -1828,6 +1838,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -2516,6 +2531,11 @@
               <FileName>power_output_runtime.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -3206,6 +3226,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -3894,6 +3919,11 @@
               <FileName>power_output_runtime.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -4584,6 +4614,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5273,6 +5308,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5892,6 +5932,11 @@
               <FileName>power_output_runtime.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -6513,6 +6558,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
             </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -7132,6 +7182,11 @@
               <FileName>power_output_runtime.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\power_output_runtime.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_intent.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
           </Files>
         </Group>

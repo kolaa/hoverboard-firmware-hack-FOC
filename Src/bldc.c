@@ -181,7 +181,9 @@ void DMA1_Channel1_IRQHandler(void) {
   /* One predicate for both the controller enable and the MOE owner: no
    * divergence between what the FOC uses and what authorizes the bridges. */
   uint8_t adcDmaError = (DMA1->ISR & DMA_ISR_TEIF1) ? 1 : 0;
-  uint8_t powerOk = (uint8_t)board_startup_power_verify();
+  (void)board_startup_power_verify();
+  /* Sticky: a dip seen here stays a fault even if the supply recovers. */
+  uint8_t powerOk = (uint8_t)board_startup_power_is_ok();
 
   power_output_inputs_t poi;
   poi.armValid        = (enable && !controlTimeoutLatched && !mainLoopStale &&
@@ -214,8 +216,7 @@ void DMA1_Channel1_IRQHandler(void) {
   // Inhibit immediately, before the expensive controller math. Re-enabling is
   // done by the MOE owner only after the whole predicate was rechecked.
   if (poi.leftCurrent > poi.currentLimit || poi.rightCurrent > poi.currentLimit) {
-    RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
-    LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
+    PowerOutput_Chop();   /* classifies the clear as CURRENT_LIMIT */
   }
 
   // Create square wave for buzzer and more

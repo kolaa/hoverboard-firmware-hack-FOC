@@ -30,6 +30,12 @@ void power_output_note_restored(power_output_t *p) {
   if (p->state == POWER_OUTPUT_ARMED) p->offCause = POWER_OFF_CAUSE_NONE;
 }
 
+void power_output_note_current_limit(power_output_t *p) {
+  p->offCause = POWER_OFF_CAUSE_CURRENT_LIMIT;
+  p->chopping = 1;
+  p->goodFrames = 0;
+}
+
 void power_output_init(power_output_t *p) {
   p->state = POWER_OUTPUT_IDLE;
   p->generation = 0;

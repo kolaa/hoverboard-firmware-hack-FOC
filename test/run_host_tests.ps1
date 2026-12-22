@@ -37,9 +37,11 @@ $tests = @(
      Test = "test/board_safety_diag_test.c"; Cflags = @("-DBOARD_DIAGNOSTIC_IMAGE=1") },
   @{ Name = "startup_rx";     Src = @("Src/frame_parser.c", "Src/control_rx.c");
      Test = "test/startup_rx_test.c" },
+  @{ Name = "arm_intent";     Src = @("Src/arm_intent.c");
+     Test = "test/arm_intent_test.c" },
   @{ Name = "power_output";   Src = @("Src/power_output.c");
      Test = "test/power_output_test.c" },
-  @{ Name = "b2_integration"; Src = @("Src/control_safety.c", "Src/power_output.c", "Src/board_safety.c");
+  @{ Name = "b2_integration"; Src = @("Src/control_safety.c", "Src/power_output.c", "Src/board_safety.c", "Src/arm_intent.c");
      Test = "test/b2_integration_test.c" },
   @{ Name = "gpio_order";     Src = @("Src/setup.c", "Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
      Test = "test/gpio_order_test.c"; Inc = @("test/hal_model");
@@ -51,6 +53,9 @@ $tests = @(
   @{ Name = "moe_owner_diag"; Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/board_startup.c", "Src/board_profile.c", "test/hal_model/hal_model.c");
      Test = "test/moe_owner_hw_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DBOARD_DIAGNOSTIC_IMAGE=1") },
+  @{ Name = "moe_clear_fail"; Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/board_startup.c", "Src/board_profile.c", "test/hal_model/hal_model.c");
+     Test = "test/moe_owner_hw_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DPOWER_OUTPUT_TEST_HOOKS") },
   @{ Name = "power_stage";    Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "Src/power_stage.c", "test/hal_model/hal_model.c");
      Test = "test/power_stage_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",

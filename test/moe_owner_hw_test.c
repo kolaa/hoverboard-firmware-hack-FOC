@@ -176,6 +176,20 @@ int main(void) {
   expect(!PowerOutput_Armed(), "power dip: same ARM intent cannot re-arm");
 
   /* B2-03: unexpected MOE loss latches and cannot resume. */
+  /* Real chop: the FOC pre-clears MOE for overcurrent, then the owner runs. */
+  arm_with(53, &in);
+  expect(PowerOutput_Armed(), "chop test armed");
+  PowerOutput_Chop();
+  expect(moe_none(), "chop pre-clear drops both MOE bits");
+  in.leftCurrent = 500;
+  PowerOutput_FocStep(&in);
+  expect(PowerOutput_Armed(), "a real chop is not reclassified as an unexpected loss");
+  in.leftCurrent = 10;
+  PowerOutput_FocStep(&in);
+  expect(moe_none(), "chop: first good frame stays off");
+  PowerOutput_FocStep(&in);
+  expect(moe_both(), "ChoppingRestoreAfterRealPreClearedMoe");
+
   arm_with(53, &in);
   expect(PowerOutput_Armed(), "fault test armed");
   TIM1->SR = 0; TIM8->SR = 0;
@@ -222,12 +236,24 @@ int main(void) {
   expect(moe_none(), "terminal fault clears both MOE bits");
   expect(!PowerOutput_Armed(), "terminal fault leaves no ARM");
   expect(PowerOutput_Generation() != faultGen, "terminal fault invalidates the generation");
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(!PowerOutput_Armed(), "terminal fault cannot be re-armed with the same intent");
+
+  /* A new intent drops MOE in the same critical section. */
+  arm_with(62, &in);
+  expect(moe_both(), "new-intent test armed");
+  PowerOutput_SetArmGeneration(63);
+  expect(moe_none(), "a new intent clears MOE immediately");
 
   /* M04: revoke invalidates the pending decision. */
   PowerOutput_Revoke();
   expect(moe_none(), "M04: revoke clears both MOE bits");
   uint32_t oldGen = PowerOutput_Generation();
-  PowerOutput_SetArmGeneration(61);
+  PowerOutput_SetArmGeneration(64);
   PowerOutput_Request();
   both_updates();
   PowerOutput_FocStep(&in);        /* PREPARE */
@@ -237,6 +263,42 @@ int main(void) {
   expect(moe_none(), "M04: stale decision cannot return MOE after revoke");
   expect(PowerOutput_Generation() != oldGen, "M04: revoke changed the generation");
   expect(!PowerOutput_Armed(), "M04: never armed");
+
+  /* UEV between the UIF clear and the safe CCR write cannot be attributed to
+   * the safe set: the PREPARE pass clears UIF after writing. */
+  in = valid_inputs();
+  PowerOutput_Init();
+  PowerOutput_SetArmGeneration(70);
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);        /* PREPARE: writes safe CCRs, clears UIF */
+  PowerOutput_FocStep(&in);        /* no new UEV since the write */
+  expect(moe_none() && !PowerOutput_Armed(), "stale UEV is not counted after the safe write");
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(PowerOutput_Armed(), "fresh UEV after the safe write confirms");
+
+#ifdef POWER_OUTPUT_TEST_HOOKS
+  /* B2-11: a persistent MOE clear readback failure is terminal. */
+  board_safety_init();
+  board_safety_authorize_startup();
+  PowerOutput_Init();
+  PowerOutput_SetArmGeneration(80);
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(PowerOutput_Armed(), "clear-fail test armed");
+  PowerOutput_TestInjectClearFail(100);
+  PowerOutput_Inhibit();
+  expect(board_safety_outputs_inhibited() == 1, "persistent clear failure latches the board safety");
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(!PowerOutput_Armed(), "terminal clear failure cannot be re-armed");
+  PowerOutput_TestInjectClearFail(0);
+#endif
 
   printf(failures ? "moe_owner_hw: %d failure(s)\n" : "moe_owner_hw: all tests passed\n", failures);
   return failures ? 1 : 0;

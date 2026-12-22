@@ -403,8 +403,8 @@ static ControlSafety motorSafety;
 /* Fence the current logical ARM intent before dropping the outputs, so an
  * in-flight request can never be applied after this revoke. */
 static void revokeMoeIntent(void) {
-  armIntentGeneration++;
-  PowerOutput_SetArmGeneration(armIntentGeneration);
+  ArmIntent_New(&armIntent);
+  PowerOutput_SetArmGeneration(ArmIntent_Current(&armIntent));
   PowerOutput_Revoke();
 }
 
@@ -414,6 +414,7 @@ int main(void) {
   /* Safe GPIO before any alternate function, and MOE/AOE forced off. */
   board_startup_early_inhibit();
   board_safety_init();
+  ArmIntent_Init(&armIntent);
   readResetReason();        // capture and clear the reset cause before anything else
   __HAL_RCC_AFIO_CLK_ENABLE();
   HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_4);
@@ -565,7 +566,7 @@ int main(void) {
 
     /* Runtime supply qualification: latch a dip (also detected per-frame in
      * the FOC interrupt) and drop the bridge permission immediately. */
-    if (!board_startup_power_verify()) {
+    if (!board_startup_power_verify() || !board_startup_power_is_ok()) {
       board_safety_latch(BOARD_DIAG_POWER_UNSTABLE);
       revokeMoeIntent();
     }
@@ -663,8 +664,10 @@ int main(void) {
        * never enable the bridges, whatever ARM state was requested. */
       enable = (uint8_t)board_safety_allow_enable(safeOut.armed);
       /* Publish or revoke the MOE request. Request is idempotent; the FOC
-       * interrupt is the only place that may raise MOE. */
-      PowerOutput_SetArmGeneration(armIntentGeneration);
+       * interrupt is the only place that may raise MOE. Every variant gets
+       * an intent: an explicit ARM command or the rising enable edge. */
+      ArmIntent_OnEnable(&armIntent, enable);
+      PowerOutput_SetArmGeneration(ArmIntent_Current(&armIntent));
       if (enable) {
         PowerOutput_Request();
       } else {
@@ -895,12 +898,8 @@ int main(void) {
 
       /* Connect the analog automaton to the common MOE owner. A rising enable
        * is a new logical ARM intent; a falling one is fenced. */
-      static uint8_t transpotterEnablePrev = 0;
-      if (enable != transpotterEnablePrev) {
-        transpotterEnablePrev = enable;
-        armIntentGeneration++;
-      }
-      PowerOutput_SetArmGeneration(armIntentGeneration);
+      ArmIntent_OnEnable(&armIntent, enable);
+      PowerOutput_SetArmGeneration(ArmIntent_Current(&armIntent));
       if (enable) {
         PowerOutput_Request();
       } else {
