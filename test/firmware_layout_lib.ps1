@@ -20,7 +20,7 @@ function Test-LayoutHeader {
 }
 
 function Test-LayoutSegments {
-  param($Segments, [uint64]$Entry, [uint64]$Msp)
+  param($Segments, [uint64]$Msp)
   $errors = @()
   $loads = 0
 
@@ -41,11 +41,52 @@ function Test-LayoutSegments {
 
   if ($loads -eq 0) { $errors += "no non-empty LOAD segment" }
 
-  if ($Msp -lt $script:RamBase -or $Msp -gt $script:RamEnd) {
-    $errors += ("initial MSP 0x{0:X8} outside SRAM" -f $Msp)
+  if ($Msp -le $script:RamBase -or $Msp -gt $script:RamEnd) {
+    $errors += ("initial MSP 0x{0:X8} outside (RAM_BASE, RAM_END]" -f $Msp)
   }
   if (($Msp -band 7) -ne 0) { $errors += ("initial MSP 0x{0:X8} is not 8-byte aligned" -f $Msp) }
-  if ($Msp -eq $script:RamEnd -and $Msp -eq 0) { $errors += "invalid MSP" }
 
   return $errors
+}
+
+function Test-Vectors {
+  param([uint64]$Msp, [uint64]$ResetVector, [uint64]$Entry, $Segments)
+  $errors = @()
+
+  if ($Msp -le $script:RamBase -or $Msp -gt $script:RamEnd) {
+    $errors += ("MSP 0x{0:X8} outside (RAM_BASE, RAM_END]" -f $Msp)
+  }
+  if (($Msp -band 7) -ne 0) { $errors += ("MSP 0x{0:X8} is not 8-byte aligned" -f $Msp) }
+  if (($ResetVector -band 1) -eq 0) { $errors += ("reset vector 0x{0:X8} has no Thumb bit" -f $ResetVector) }
+  if ($ResetVector -ne $Entry) {
+    $errors += ("reset vector 0x{0:X8} does not match the ELF entry 0x{1:X8}" -f $ResetVector, $Entry)
+  }
+
+  $handler = $ResetVector -band 0xFFFFFFFE
+  $inExec = $false
+  foreach ($s in $Segments) {
+    if (($s.Memsz -eq 0) -or ($s.Filesz -eq 0)) { continue }
+    if (-not $s.Executable) { continue }
+    if ($handler -ge $s.Vaddr -and $handler -lt ($s.Vaddr + $s.Filesz)) { $inExec = $true }
+  }
+  if (-not $inExec) {
+    $errors += ("reset handler 0x{0:X8} is not inside an executable LOAD with file data" -f $handler)
+  }
+  return $errors
+}
+
+# First word of a readelf hex dump, tolerant of an address printed with or
+# without the 0x prefix. $Lines is the raw readelf -x output.
+function Read-VectorWordFromHexDump {
+  param($Lines, [int]$WordIndex = 0)
+  foreach ($line in $Lines) {
+    if ($line -match '^\s*(?:0x)?[0-9a-fA-F]+\s+((?:[0-9a-fA-F]{8}\s*)+)') {
+      $words = $Matches[1].Trim() -split '\s+'
+      if ($WordIndex -lt $words.Count) {
+        $w = $words[$WordIndex]
+        return [Convert]::ToUInt64($w.Substring(6,2) + $w.Substring(4,2) + $w.Substring(2,2) + $w.Substring(0,2), 16)
+      }
+    }
+  }
+  return $null
 }

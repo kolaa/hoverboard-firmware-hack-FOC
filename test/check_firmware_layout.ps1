@@ -6,14 +6,16 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "firmware_layout_lib.ps1")
 
 $elfPath = (Resolve-Path $Elf).Path
-$readelfCmd = Get-Command arm-none-eabi-readelf -ErrorAction SilentlyContinue
-if ($readelfCmd) {
-  $readelf = $readelfCmd.Source
-} elseif (Test-Path "D:\.platformio\packages\toolchain-gccarmnoneeabi\bin\arm-none-eabi-readelf.exe") {
-  $readelf = "D:\.platformio\packages\toolchain-gccarmnoneeabi\bin\arm-none-eabi-readelf.exe"
-} else {
-  throw "arm-none-eabi-readelf not found"
+
+function Find-Tool([string]$name, [string]$fallback) {
+  $cmd = Get-Command $name -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  if (Test-Path $fallback) { return $fallback }
+  return $null
 }
+$readelf = Find-Tool 'arm-none-eabi-readelf' 'D:\.platformio\packages\toolchain-gccarmnoneeabi\bin\arm-none-eabi-readelf.exe'
+$objcopy = Find-Tool 'arm-none-eabi-objcopy' 'D:\.platformio\packages\toolchain-gccarmnoneeabi\bin\arm-none-eabi-objcopy.exe'
+if (-not $readelf) { Write-Host "FAIL: arm-none-eabi-readelf not found"; exit 1 }
 
 $header = & $readelf -hW $elfPath
 if ($LASTEXITCODE -ne 0) { Write-Host "FAIL: readelf cannot read $elfPath"; exit 1 }
@@ -32,36 +34,60 @@ foreach ($line in $program) {
   if ($line -match '^\s*LOAD\s') {
     $t = $line.Trim() -split '\s+'
     $segments += [pscustomobject]@{
-      Vaddr  = [Convert]::ToUInt64($t[2], 16)
-      Paddr  = [Convert]::ToUInt64($t[3], 16)
-      Filesz = [Convert]::ToUInt64($t[4], 16)
-      Memsz  = [Convert]::ToUInt64($t[5], 16)
+      Vaddr      = [Convert]::ToUInt64($t[2], 16)
+      Paddr      = [Convert]::ToUInt64($t[3], 16)
+      Filesz     = [Convert]::ToUInt64($t[4], 16)
+      Memsz      = [Convert]::ToUInt64($t[5], 16)
+      Executable = ($t[6] -match 'E')
     }
   }
 }
 
-# Initial MSP: first word of the vector table (little-endian byte order as
-# printed by readelf).
-$msp = 0
-$vectorDump = & $readelf -x .isr_vector $elfPath
-if ($LASTEXITCODE -eq 0) {
-  $dataLine = $vectorDump | Where-Object { $_ -match '^\s*0x[0-9a-fA-F]+\s+([0-9a-fA-F]{8})\s' } | Select-Object -First 1
-  if ($dataLine -match '^\s*0x[0-9a-fA-F]+\s+([0-9a-fA-F]{8})\s') {
-    $w = $Matches[1]
-    $msp = [Convert]::ToUInt64($w.Substring(6,2) + $w.Substring(4,2) + $w.Substring(2,2) + $w.Substring(0,2), 16)
+# Both vector words must come from the loaded image, not from e_entry.
+$msp = $null
+$resetVector = $null
+$imageBaseOk = $false
+if ($segments.Count -gt 0) {
+  $minAddr = ($segments | Measure-Object -Property Vaddr -Minimum).Minimum
+  $imageBaseOk = ($minAddr -eq 0x08000000)
+}
+
+if ($objcopy -and $imageBaseOk) {
+  $binPath = Join-Path $env:TEMP ("layout_" + [guid]::NewGuid().ToString('N') + ".bin")
+  & $objcopy -O binary $elfPath $binPath
+  if ($LASTEXITCODE -eq 0 -and (Test-Path $binPath)) {
+    $bytes = [IO.File]::ReadAllBytes($binPath)
+    if ($bytes.Length -ge 8) {
+      $msp = [BitConverter]::ToUInt32($bytes, 0)
+      $resetVector = [BitConverter]::ToUInt32($bytes, 4)
+    }
+    Remove-Item $binPath -ErrorAction SilentlyContinue
   }
+}
+if ($null -eq $msp -or $null -eq $resetVector) {
+  # Hex-dump fallback, tolerant of addresses printed without 0x.
+  $vectorDump = & $readelf -x .isr_vector $elfPath
+  if ($LASTEXITCODE -eq 0) {
+    $msp = Read-VectorWordFromHexDump -Lines $vectorDump -WordIndex 0
+    $resetVector = Read-VectorWordFromHexDump -Lines $vectorDump -WordIndex 1
+  }
+}
+if ($null -eq $msp -or $null -eq $resetVector) {
+  Write-Host "FAIL: cannot read the initial MSP and reset vector from $elfPath"
+  exit 1
 }
 
 $errors = @()
 $errors += Test-LayoutHeader -Class $class -Machine $machine -Type $type -Entry $entry
-$errors += Test-LayoutSegments -Segments $segments -Entry $entry -Msp $msp
+$errors += Test-LayoutSegments -Segments $segments -Msp $msp
+$errors += Test-Vectors -Msp $msp -ResetVector $resetVector -Entry $entry -Segments $segments
 
 foreach ($s in $segments) {
-  if ($s.Filesz -gt 0) {
-    Write-Host ("LOAD 0x{0:X8} file=0x{1:X} mem=0x{2:X} -> 0x{3:X8}" -f $s.Paddr, $s.Filesz, $s.Memsz, ($s.Vaddr + $s.Memsz - 1))
+  if ($s.Memsz -gt 0) {
+    Write-Host ("LOAD v=0x{0:X8} p=0x{1:X8} file=0x{2:X} mem=0x{3:X} exec={4}" -f $s.Vaddr, $s.Paddr, $s.Filesz, $s.Memsz, $s.Executable)
   }
 }
-Write-Host ("entry=0x{0:X8} MSP=0x{1:X8}" -f $entry, $msp)
+Write-Host ("entry=0x{0:X8} MSP=0x{1:X8} reset=0x{2:X8}" -f $entry, $msp, $resetVector)
 
 if ($errors.Count) {
   foreach ($e in $errors) { Write-Host "FAIL: $e" }
