@@ -22,6 +22,38 @@ PWR_TypeDef host_pwr;
 DBGMCU_TypeDef host_dbgmcu;
 SysTick_TypeDef host_systick;
 uint32_t SystemCoreClock = 64000000u;
+uint32_t host_tick;
+int host_tick_auto_advance;
+
+#define MAX_GPIO_INITS 32
+typedef struct {
+  int port;          /* 0=A, 1=B, 2=C */
+  uint32_t pin;
+  uint32_t odr;      /* ODR at the moment HAL_GPIO_Init was called */
+  int written;       /* HAL_GPIO_WritePin was called for this pin before Init */
+} GpioInitEvent;
+
+static GpioInitEvent gpioInits[MAX_GPIO_INITS];
+static int gpioInitCount;
+static uint32_t gpioWritten[3];   /* one bitmask per port */
+
+static int gpio_port_index(GPIO_TypeDef *p) {
+  if (p == GPIOA) return 0;
+  if (p == GPIOB) return 1;
+  if (p == GPIOC) return 2;
+  return 0;
+}
+
+int model_gpio_init_count(void) { return gpioInitCount; }
+
+int model_gpio_init_entry(int i, int *port, uint32_t *pin, uint32_t *odr, int *written) {
+  if (i < 0 || i >= gpioInitCount) return 0;
+  if (port) *port = gpioInits[i].port;
+  if (pin) *pin = gpioInits[i].pin;
+  if (odr) *odr = gpioInits[i].odr;
+  if (written) *written = gpioInits[i].written;
+  return 1;
+}
 
 #define MAX_FRONTS 64
 typedef struct {
@@ -66,9 +98,14 @@ void model_reset(void) {
   memset(&host_dbgmcu, 0, sizeof(host_dbgmcu));
   memset(&host_systick, 0, sizeof(host_systick));
   SystemCoreClock = 64000000u;
+  host_tick = 0;
+  host_tick_auto_advance = 0;
   memset(fronts, 0, sizeof(fronts));
   frontCount = 0;
   authorizedOutputs = 0;
+  memset(gpioInits, 0, sizeof(gpioInits));
+  gpioInitCount = 0;
+  memset(gpioWritten, 0, sizeof(gpioWritten));
 }
 
 void model_authorize_outputs(int authorized) {
@@ -175,7 +212,14 @@ HAL_StatusTypeDef HAL_TIM_SlaveConfigSynchronization(TIM_HandleTypeDef *htim, TI
 }
 
 HAL_StatusTypeDef HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init) {
-  (void)GPIOx; (void)GPIO_Init;
+  if (gpioInitCount < MAX_GPIO_INITS) {
+    int pi = gpio_port_index(GPIOx);
+    gpioInits[gpioInitCount].port = pi;
+    gpioInits[gpioInitCount].pin = GPIO_Init->Pin;
+    gpioInits[gpioInitCount].odr = GPIOx->ODR & GPIO_Init->Pin;
+    gpioInits[gpioInitCount].written = (gpioWritten[pi] & GPIO_Init->Pin) ? 1 : 0;
+    gpioInitCount++;
+  }
   return HAL_OK;
 }
 
@@ -184,6 +228,7 @@ void HAL_GPIO_DeInit(GPIO_TypeDef *GPIOx, uint32_t GPIO_Pin) { (void)GPIOx; (voi
 void HAL_GPIO_WritePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin, uint32_t PinState) {
   if (PinState) GPIOx->ODR |= GPIO_Pin;
   else          GPIOx->ODR &= ~GPIO_Pin;
+  gpioWritten[gpio_port_index(GPIOx)] |= GPIO_Pin;
 }
 
 void HAL_GPIO_TogglePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin) {
@@ -192,6 +237,11 @@ void HAL_GPIO_TogglePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin) {
 
 /* The clock model derives the bus frequencies from the configured registers
  * and the model SystemCoreClock, like the real HAL does from RCC. */
+uint32_t HAL_GetTick(void) {
+  if (host_tick_auto_advance) host_tick++;
+  return host_tick;
+}
+
 uint32_t HAL_RCC_GetSysClockFreq(void) { return SystemCoreClock; }
 
 uint32_t HAL_RCC_GetPCLK2Freq(void) {

@@ -107,12 +107,19 @@ board_check_t board_profile_check_memory(const board_profile_t *p, const board_o
   if (o->flash_kib != p->flash_kib || o->ram_kib != p->ram_kib) return BOARD_CHECK_PROFILE;
   if (o->app_limit_bytes != p->app_limit_bytes) return BOARD_CHECK_MEMORY;
 
-  if (o->app_limit_bytes > (o->eeprom_page0 - BOARD_FLASH_BASE)) return BOARD_CHECK_MEMORY;
-  if ((o->eeprom_page0 + BOARD_FLASH_PAGE_BYTES) > o->eeprom_page1) return BOARD_CHECK_MEMORY;
-  if ((o->eeprom_page1 + BOARD_FLASH_PAGE_BYTES) > o->journal_base) return BOARD_CHECK_MEMORY;
-  if (o->journal_base >= o->journal_end) return BOARD_CHECK_MEMORY;
-  if (o->journal_end > BOARD_FLASH_BASE + o->flash_kib * 1024u - 1u) return BOARD_CHECK_MEMORY;
-  if (p->ram_budget_bytes > o->ram_kib * 1024u) return BOARD_CHECK_MEMORY;
+  /* All differences are checked in this order (no a + b that can wrap). */
+  if (o->eeprom_page0 < BOARD_FLASH_BASE) return BOARD_CHECK_MEMORY;
+  if (o->eeprom_page0 - BOARD_FLASH_BASE < o->app_limit_bytes) return BOARD_CHECK_MEMORY;
+  if (o->eeprom_page1 < o->eeprom_page0) return BOARD_CHECK_MEMORY;
+  if (o->eeprom_page1 - o->eeprom_page0 < BOARD_FLASH_PAGE_BYTES) return BOARD_CHECK_MEMORY;
+  if (o->journal_base < o->eeprom_page1) return BOARD_CHECK_MEMORY;
+  if (o->journal_base - o->eeprom_page1 < BOARD_FLASH_PAGE_BYTES) return BOARD_CHECK_MEMORY;
+  if (o->journal_end <= o->journal_base) return BOARD_CHECK_MEMORY;
+
+  uint64_t usableEnd = (uint64_t)BOARD_FLASH_BASE + (uint64_t)o->flash_kib * 1024u;
+  if ((uint64_t)o->journal_end >= usableEnd) return BOARD_CHECK_MEMORY;
+  if (((o->journal_end - o->journal_base + 1u) % BOARD_FLASH_PAGE_BYTES) != 0) return BOARD_CHECK_MEMORY;
+  if ((uint64_t)p->ram_budget_bytes > (uint64_t)o->ram_kib * 1024u) return BOARD_CHECK_MEMORY;
   return BOARD_CHECK_OK;
 }
 

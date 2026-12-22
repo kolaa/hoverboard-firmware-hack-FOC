@@ -19,6 +19,7 @@ extern "C" {
 
 #define __IO volatile
 #define __weak __attribute__((weak))
+#define SRAM_BASE 0x20000000u
 
 typedef enum {
   HAL_OK = 0,
@@ -125,7 +126,12 @@ extern uint32_t SystemCoreClock;
 #define PWR_FLAG_PVDO  0x00000002u
 
 #define SysTick_CTRL_ENABLE_Msk    0x00000001u
+#define SysTick_CTRL_TICKINT_Msk   0x00000002u
 #define SysTick_CTRL_CLKSOURCE_Msk 0x00000004u
+
+extern uint32_t host_tick;
+extern int host_tick_auto_advance;
+uint32_t HAL_GetTick(void);
 
 #define SET_BIT(REG, BIT) ((REG) |= (BIT))
 #define MODIFY_REG(REG, CLEARMASK, SETMASK) ((REG) = (((REG) & ~(CLEARMASK)) | (SETMASK)))
@@ -530,6 +536,10 @@ HAL_StatusTypeDef HAL_FLASHEx_Erase(FLASH_EraseInitTypeDef *pEraseInit, uint32_t
 HAL_StatusTypeDef HAL_FLASH_Program(uint32_t TypeProgram, uint32_t Address, uint64_t Data);
 HAL_StatusTypeDef HAL_FLASH_Unlock(void);
 HAL_StatusTypeDef HAL_FLASH_Lock(void);
+
+/* GPIO init trace (hal_model.c) */
+int model_gpio_init_count(void);
+int model_gpio_init_entry(int i, int *port, uint32_t *pin, uint32_t *odr, int *written);
 
 /* MOE model hooks (hal_model.c) */
 void model_reset(void);

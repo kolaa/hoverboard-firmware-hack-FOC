@@ -45,6 +45,7 @@ Src/bldc.c \
 Src/board_profile.c \
 Src/board_safety.c \
 Src/board_startup.c \
+Src/control_rx.c \
 Src/eeprom.c \
 Src/hd44780.c \
 Src/pcf8574.c \

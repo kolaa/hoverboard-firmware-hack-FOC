@@ -40,7 +40,7 @@
 #include "hd44780.h"
 #endif
 
-void SystemClock_Config(void);
+HAL_StatusTypeDef SystemClock_Config(void);
 static HAL_StatusTypeDef MX_IWDG_Init(void);
 void iwdgRefresh(void);
 
@@ -423,8 +423,10 @@ int main(void) {
   /* SysTick_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(SysTick_IRQn, 0, 0);
 
-  SystemClock_Config();
-  if (!board_startup_clock_verify() || !board_startup_systick_verify()) {
+  if (SystemClock_Config() != HAL_OK ||
+      !board_startup_clock_verify() ||
+      !board_startup_systick_verify() ||
+      !board_startup_tick_verify()) {
     board_startup_fail(BOARD_DIAG_CLOCK_INIT);
   }
 
@@ -447,13 +449,22 @@ int main(void) {
   }
 
   HAL_Delay(STARTUP_DELAY_MS); // Wait to prevent spurious power-on when MCU is briefly back-powered (e.g. via UART). If the supply disappears, the MCU will simply lose power and not latch on.
+  if (!board_startup_power_verify()) {          // re-check after the delay
+    board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
+  }
 
   __HAL_RCC_DMA1_CLK_DISABLE();
   MX_GPIO_Init();
   board_startup_power_hold();   // power latch only; the bridges stay inhibited
+  if (!board_startup_power_verify()) {          // re-check after the latch engaged
+    board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
+  }
   BLDC_Init();         // BLDC Controller Init (sets the default limits)
   Input_Lim_Init();    // Input Limitations Init
   Input_Init();        // Input Init (UART/PPM/PWM, no EEPROM)
+  if (!board_startup_power_verify()) {          // never enter EE_Init after a dip
+    board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
+  }
   if (!configLoad()) { // EEPROM read is separate from Input_Init
     #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
     printf("CONFIG_INVALID: EEPROM read failed, outputs stay inhibited\r\n");
@@ -525,7 +536,7 @@ int main(void) {
   #endif
   /* All early checks passed: allow the normal arming path to drive outputs.
    * Any latched reason keeps the image inhibited for its whole lifetime. */
-  if (!board_safety_authorize_startup()) {
+  if (!board_safety_authorize_startup() && !board_safety_image_is_diagnostic()) {
     board_startup_fail(BOARD_DIAG_OUTPUT_INHIBIT);
   }
   /* Firmware info is requested here, after all the blocking startup
@@ -533,7 +544,10 @@ int main(void) {
    * diagnostics before being sent. */
   sendDiagnostics(1);
   diagLastTick = HAL_GetTick();
-  lastMainLoopTick = lastValidCommandTick = HAL_GetTick();
+  /* Explicit control-RX boundary: commands from the startup phase are
+   * discarded and the permission state starts clean. */
+  inputControlRxStart();
+  lastMainLoopTick = HAL_GetTick();
   while(1) {
     iwdgRefresh();                      // reload the watchdog in every pass of the main loop
 
@@ -1029,7 +1043,7 @@ static HAL_StatusTypeDef MX_IWDG_Init(void) {
 // ===========================================================
 /** System Clock Configuration
 */
-void SystemClock_Config(void) {
+HAL_StatusTypeDef SystemClock_Config(void) {
   RCC_OscInitTypeDef RCC_OscInitStruct;
   RCC_ClkInitTypeDef RCC_ClkInitStruct;
   RCC_PeriphCLKInitTypeDef PeriphClkInit;
@@ -1042,7 +1056,7 @@ void SystemClock_Config(void) {
   RCC_OscInitStruct.PLL.PLLState        = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource       = RCC_PLLSOURCE_HSI_DIV2;
   RCC_OscInitStruct.PLL.PLLMUL          = RCC_PLL_MUL16;
-  HAL_RCC_OscConfig(&RCC_OscInitStruct);
+  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK) return HAL_ERROR;
 
   /**Initializes the CPU, AHB and APB busses clocks
     */
@@ -1052,16 +1066,16 @@ void SystemClock_Config(void) {
   RCC_ClkInitStruct.APB1CLKDivider      = RCC_HCLK_DIV2;
   RCC_ClkInitStruct.APB2CLKDivider      = RCC_HCLK_DIV1;
 
-  HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2);
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK) return HAL_ERROR;
 
   PeriphClkInit.PeriphClockSelection    = RCC_PERIPHCLK_ADC;
   // PeriphClkInit.AdcClockSelection    = RCC_ADCPCLK2_DIV8;  // 8 MHz
   PeriphClkInit.AdcClockSelection       = RCC_ADCPCLK2_DIV4;  // 16 MHz
-  HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit);
+  if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit) != HAL_OK) return HAL_ERROR;
 
   /**Configure the Systick interrupt time
     */
-  HAL_SYSTICK_Config(HAL_RCC_GetHCLKFreq() / 1000);
+  if (HAL_SYSTICK_Config(HAL_RCC_GetHCLKFreq() / 1000) != 0) return HAL_ERROR;
 
   /**Configure the Systick
     */
@@ -1069,4 +1083,5 @@ void SystemClock_Config(void) {
 
   /* SysTick_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(SysTick_IRQn, 0, 0);
+  return HAL_OK;
 }

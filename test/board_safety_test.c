@@ -41,6 +41,17 @@ int main(void) {
   expect(board_safety_first_cause() == BOARD_DIAG_CONFIG_INVALID, "first cause is kept, not overwritten");
   expect(board_safety_outputs_inhibited() == 1, "later reason keeps the latch");
 
+  /* The fail contract is terminal for every reason: no output, no re-auth. */
+  int terminal = 1;
+  for (int r = BOARD_DIAG_CLOCK_INIT; r <= BOARD_DIAG_OUTPUT_INHIBIT; r++) {
+    board_safety_init();
+    board_safety_latch((board_diag_reason_t)r);
+    if (board_safety_allow_enable(1) != 0) terminal = 0;
+    if (board_safety_authorize_startup() != 0) terminal = 0;
+    if (board_safety_outputs_inhibited() != 1) terminal = 0;
+  }
+  expect(terminal, "every diagnostic reason is terminal for outputs");
+
   printf("diag names: %s %s %s\n", board_diag_name(BOARD_DIAG_CONFIG_INVALID),
          board_diag_name(BOARD_DIAG_CLOCK_INIT), board_diag_name(BOARD_DIAG_OUTPUT_INHIBIT));
 

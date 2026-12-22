@@ -29,6 +29,7 @@
 #include "util.h"
 #include "frame_parser.h"
 #include "dma_ring.h"
+#include "control_rx.h"
 #include "arm_session.h"
 #include "crc16.h"
 #include "BLDC_controller.h"
@@ -217,6 +218,9 @@ static uint16_t timeoutCntADC = ADC_PROTECT_TIMEOUT;  // Timeout counter for ADC
 static uint8_t  rx_buffer_L[SERIAL_BUFFER_SIZE];      // USART Rx DMA circular buffer
 static uint32_t rx_buffer_L_len = ARRAY_LEN(rx_buffer_L);
 volatile uint8_t usart2_rx_pending = 0;               // set by the USART2 IDLE ISR, processed in the main loop
+#if defined(CONTROL_SERIAL_USART2)
+static ControlRx usart2_ctrlRx;                      // control RX starts only at the readiness boundary
+#endif
 #endif
 #if defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
 static uint16_t timeoutCntSerial_L = SERIAL_TIMEOUT;  // Timeout counter for Rx Serial command
@@ -232,6 +236,9 @@ static uint32_t Sideboard_L_len = sizeof(Sideboard_L);
 static uint8_t  rx_buffer_R[SERIAL_BUFFER_SIZE];      // USART Rx DMA circular buffer
 static uint32_t rx_buffer_R_len = ARRAY_LEN(rx_buffer_R);
 volatile uint8_t usart3_rx_pending = 0;               // set by the USART3 IDLE ISR, processed in the main loop
+#if defined(CONTROL_SERIAL_USART3)
+static ControlRx usart3_ctrlRx;                      // control RX starts only at the readiness boundary
+#endif
 #endif
 #if defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
 static uint16_t timeoutCntSerial_R = SERIAL_TIMEOUT;  // Timeout counter for Rx Serial command
@@ -479,11 +486,18 @@ void Input_Init(void) {
   #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(FEEDBACK_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
     UART3_Init();
   #endif
-  #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+  /* Control RX is started later, at the readiness boundary
+   * (inputControlRxStart), so commands from the startup phase are never
+   * consumed. Debug/sideboard-only UARTs start here. */
+  #if defined(CONTROL_SERIAL_USART2)
+    ControlRx_Init(&usart2_ctrlRx);
+  #elif defined(DEBUG_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
     HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, sizeof(rx_buffer_L));
     UART_DisableRxErrors(&huart2);
   #endif
-  #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+  #if defined(CONTROL_SERIAL_USART3)
+    ControlRx_Init(&usart3_ctrlRx);
+  #elif defined(DEBUG_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
     HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, sizeof(rx_buffer_R));
     UART_DisableRxErrors(&huart3);
   #endif
@@ -1557,6 +1571,9 @@ void usart2_rx_recover(void) {
   #endif
   if (HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, rx_buffer_L_len) == HAL_OK) {
     UART_DisableRxErrors(&huart2);
+    #if defined(CONTROL_SERIAL_USART2)
+    ControlRx_Open(&usart2_ctrlRx);      // fresh boundary after the restart
+    #endif
   } else {
     usart2_rx_error = 1;                 // retry in the next main loop
   }
@@ -1576,11 +1593,60 @@ void usart3_rx_recover(void) {
   #endif
   if (HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, rx_buffer_R_len) == HAL_OK) {
     UART_DisableRxErrors(&huart3);
+    #if defined(CONTROL_SERIAL_USART3)
+    ControlRx_Open(&usart3_ctrlRx);      // fresh boundary after the restart
+    #endif
   } else {
     usart3_rx_error = 1;                 // retry in the next main loop
   }
 }
 #endif
+
+/* Start control RX only after the firmware is ready to interpret commands.
+ * Everything received before this point is discarded, and all parser and
+ * permission state starts from a known state. */
+void inputControlRxStart(void) {
+  #if defined(CONTROL_SERIAL_USART2)
+    usart2_rx_pending = 0;
+    usart2_rx_error   = 0;
+    usart2_ring.readAbs = 0;
+    usart2_dma_wraps  = 0;
+    __HAL_UART_CLEAR_PEFLAG(&huart2);
+    (void)HAL_UART_AbortReceive(&huart2);
+    usart2_parserSetup();
+    FrameParser_Reset(&usart2_parser);
+    FrameParser_Reset(&usart2_armParser);
+    if (HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, rx_buffer_L_len) == HAL_OK) {
+      UART_DisableRxErrors(&huart2);
+      ControlRx_Open(&usart2_ctrlRx);
+    } else {
+      usart2_rx_error = 1;
+    }
+  #endif
+  #if defined(CONTROL_SERIAL_USART3)
+    usart3_rx_pending = 0;
+    usart3_rx_error   = 0;
+    usart3_ring.readAbs = 0;
+    usart3_dma_wraps  = 0;
+    __HAL_UART_CLEAR_PEFLAG(&huart3);
+    (void)HAL_UART_AbortReceive(&huart3);
+    usart3_parserSetup();
+    FrameParser_Reset(&usart3_parser);
+    FrameParser_Reset(&usart3_armParser);
+    if (HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, rx_buffer_R_len) == HAL_OK) {
+      UART_DisableRxErrors(&huart3);
+      ControlRx_Open(&usart3_ctrlRx);
+    } else {
+      usart3_rx_error = 1;
+    }
+  #endif
+  /* No permission from anything seen during startup. */
+  armRequested = 0;
+  controlTimeoutLatched = 0;
+  resetNeutralConfirmation();
+  neutralStartTick = 0;
+  lastValidCommandTick = HAL_GetTick();
+}
 
 /* DMA half/full transfer of the Rx circular buffer: process the data even if
  * no IDLE event occurs. A full transfer also increments the wrap counter used
@@ -1629,6 +1695,9 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
 void usart2_rx_check(void)
 {
   #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+  #if defined(CONTROL_SERIAL_USART2)
+  if (!ControlRx_IsOpen(&usart2_ctrlRx)) return;   /* before the readiness boundary */
+  #endif
   /* Consistent snapshot of the absolute DMA write position */
   uint32_t wraps   = usart2_dma_wraps;
   uint32_t counter = __HAL_DMA_GET_COUNTER(huart2.hdmarx);
@@ -1679,6 +1748,9 @@ void usart2_rx_check(void)
 void usart3_rx_check(void)
 {
   #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+  #if defined(CONTROL_SERIAL_USART3)
+  if (!ControlRx_IsOpen(&usart3_ctrlRx)) return;   /* before the readiness boundary */
+  #endif
   /* Consistent snapshot of the absolute DMA write position */
   uint32_t wraps   = usart3_dma_wraps;
   uint32_t counter = __HAL_DMA_GET_COUNTER(huart3.hdmarx);

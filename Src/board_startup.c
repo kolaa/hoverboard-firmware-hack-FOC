@@ -4,6 +4,19 @@
 #include "board_safety.h"
 #include "board_startup.h"
 
+/* Cross-check the portable layout constants against the real HAL headers.
+ * These are compile-time facts, not something read back from the chip. */
+_Static_assert(BOARD_FLASH_PAGE_BYTES == FLASH_PAGE_SIZE,
+               "EEPROM page size constant differs from the HAL");
+_Static_assert(BOARD_APP_LIMIT_BYTES <= (BOARD_EEPROM_PAGE0 - BOARD_FLASH_BASE),
+               "application region overlaps EEPROM");
+_Static_assert(BOARD_EEPROM_PAGE1 + BOARD_FLASH_PAGE_BYTES <= BOARD_JOURNAL_BASE,
+               "EEPROM overlaps the journal");
+_Static_assert(BOARD_JOURNAL_END <= BOARD_FLASH_BASE + 256u * 1024u - 1u,
+               "journal exceeds the shared usable Flash");
+_Static_assert(BOARD_RAM_BUDGET_BYTES <= 48u * 1024u, "RAM budget exceeds the contract");
+_Static_assert(BOARD_SRAM_BASE == SRAM_BASE, "SRAM base differs from the CMSIS header");
+
 /* Independent of SysTick. Roughly 50 ms at 64 MHz for one loop. */
 static void busy_wait(uint32_t loops) {
   volatile uint32_t n = loops;
@@ -12,6 +25,47 @@ static void busy_wait(uint32_t loops) {
   }
 }
 #define BUSY_50MS 400000u
+
+/* Safe level of every bridge input. Both the high side (OCx, polarity HIGH,
+ * idle RESET) and the low side (OCxN, polarity LOW, idle SET) end at a low
+ * pin while MOE=0; the gate-driver inputs are treated as active high. The
+ * polarity and pull-ups must still be confirmed on real boards (T0), which
+ * is why the level is explicit per pin instead of implicit. */
+typedef struct {
+  GPIO_TypeDef *port;
+  uint16_t pin;
+  uint32_t safeLevel;
+} bridge_pin_t;
+
+static const bridge_pin_t bridgePins[] = {
+  { LEFT_TIM_UH_PORT,  LEFT_TIM_UH_PIN,  GPIO_PIN_RESET }, { LEFT_TIM_UL_PORT,  LEFT_TIM_UL_PIN,  GPIO_PIN_RESET },
+  { LEFT_TIM_VH_PORT,  LEFT_TIM_VH_PIN,  GPIO_PIN_RESET }, { LEFT_TIM_VL_PORT,  LEFT_TIM_VL_PIN,  GPIO_PIN_RESET },
+  { LEFT_TIM_WH_PORT,  LEFT_TIM_WH_PIN,  GPIO_PIN_RESET }, { LEFT_TIM_WL_PORT,  LEFT_TIM_WL_PIN,  GPIO_PIN_RESET },
+  { RIGHT_TIM_UH_PORT, RIGHT_TIM_UH_PIN, GPIO_PIN_RESET }, { RIGHT_TIM_UL_PORT, RIGHT_TIM_UL_PIN, GPIO_PIN_RESET },
+  { RIGHT_TIM_VH_PORT, RIGHT_TIM_VH_PIN, GPIO_PIN_RESET }, { RIGHT_TIM_VL_PORT, RIGHT_TIM_VL_PIN, GPIO_PIN_RESET },
+  { RIGHT_TIM_WH_PORT, RIGHT_TIM_WH_PIN, GPIO_PIN_RESET }, { RIGHT_TIM_WL_PORT, RIGHT_TIM_WL_PIN, GPIO_PIN_RESET },
+};
+
+#define BRIDGE_PIN_COUNT (sizeof(bridgePins) / sizeof(bridgePins[0]))
+
+/* Test accessors: the host test verifies all 12 pins are distinct, have a
+ * non-zero mask and an explicit safe level. Port index: 0=A, 1=B, 2=C. */
+uint32_t board_startup_bridge_pin_count(void) { return (uint32_t)BRIDGE_PIN_COUNT; }
+
+static uint8_t port_index(GPIO_TypeDef *port) {
+  if (port == GPIOA) return 0;
+  if (port == GPIOB) return 1;
+  if (port == GPIOC) return 2;
+  return 0xFF;
+}
+
+int board_startup_bridge_pin(uint32_t i, uint8_t *port, uint16_t *pin, uint32_t *safeLevel) {
+  if (i >= BRIDGE_PIN_COUNT || !port || !pin || !safeLevel) return 0;
+  *port = port_index(bridgePins[i].port);
+  *pin = bridgePins[i].pin;
+  *safeLevel = bridgePins[i].safeLevel;
+  return *port != 0xFF;
+}
 
 void board_startup_early_inhibit(void) {
   __HAL_RCC_GPIOA_CLK_ENABLE();
@@ -23,16 +77,10 @@ void board_startup_early_inhibit(void) {
   gpio.Pull  = GPIO_NOPULL;
   gpio.Speed = GPIO_SPEED_FREQ_HIGH;
 
-  static const struct { GPIO_TypeDef *port; uint16_t pin; } bridgePins[] = {
-    { LEFT_TIM_UH_PORT,  LEFT_TIM_UH_PIN  }, { LEFT_TIM_UL_PORT,  LEFT_TIM_UL_PIN  },
-    { LEFT_TIM_VH_PORT,  LEFT_TIM_VH_PIN  }, { LEFT_TIM_VL_PORT,  LEFT_TIM_VL_PIN  },
-    { LEFT_TIM_WH_PORT,  LEFT_TIM_WH_PIN  }, { LEFT_TIM_WL_PORT,  LEFT_TIM_WL_PIN  },
-    { RIGHT_TIM_UH_PORT, RIGHT_TIM_UH_PIN }, { RIGHT_TIM_UL_PORT, RIGHT_TIM_UL_PIN },
-    { RIGHT_TIM_VH_PORT, RIGHT_TIM_VH_PIN }, { RIGHT_TIM_VL_PORT, RIGHT_TIM_VL_PIN },
-    { RIGHT_TIM_WH_PORT, RIGHT_TIM_WH_PIN }, { RIGHT_TIM_WL_PORT, RIGHT_TIM_WL_PIN },
-  };
-  for (unsigned i = 0; i < sizeof(bridgePins) / sizeof(bridgePins[0]); i++) {
-    HAL_GPIO_WritePin(bridgePins[i].port, bridgePins[i].pin, GPIO_PIN_RESET);
+  for (unsigned i = 0; i < BRIDGE_PIN_COUNT; i++) {
+    /* Drive the safe level first, then switch the pin to output mode. */
+    HAL_GPIO_WritePin(bridgePins[i].port, bridgePins[i].pin, bridgePins[i].safeLevel);
+    gpio.Pin = bridgePins[i].pin;
     HAL_GPIO_Init(bridgePins[i].port, &gpio);
   }
 
@@ -89,8 +137,20 @@ int board_startup_watchdog_verify(void) {
 int board_startup_systick_verify(void) {
   /* HAL_Delay below depends on SysTick; verify it instead of trusting it. */
   if ((SysTick->CTRL & SysTick_CTRL_ENABLE_Msk) == 0) return 0;
+  if ((SysTick->CTRL & SysTick_CTRL_TICKINT_Msk) == 0) return 0;    /* tick IRQ enabled */
   if ((SysTick->CTRL & SysTick_CTRL_CLKSOURCE_Msk) == 0) return 0;  /* must be HCLK */
   if (SysTick->LOAD != (SystemCoreClock / 1000u - 1u)) return 0;   /* 1 ms */
+  return 1;
+}
+
+int board_startup_tick_verify(void) {
+  /* Prove the HAL tick actually advances. The timeout is a plain spin
+   * counter, so it works even if SysTick itself is broken. */
+  uint32_t t0 = HAL_GetTick();
+  volatile uint32_t spins = 0;
+  while (HAL_GetTick() == t0) {
+    if (++spins > 1000000u) return 0;
+  }
   return 1;
 }
 
@@ -120,12 +180,20 @@ int board_startup_profile_verify(void) {
 int board_startup_power_verify(void) {
 #if defined(BOARD_PROFILE_USART_ST_RC)
   /* PVD level 111: rising threshold ~3.00 V max, falling ~2.66 V min
-   * (STM32F103 datasheet). Above the threshold PVDO is 0. */
-  __HAL_RCC_PWR_CLK_ENABLE();
-  MODIFY_REG(PWR->CR, PWR_CR_PLS, PWR_PVDLEVEL_7);
-  SET_BIT(PWR->CR, PWR_CR_PVDE);
-  busy_wait(2000u);                                  /* detector settling */
-  if ((PWR->CR & PWR_CR_PVDE) == 0) return 0;         /* readback */
+   * (STM32F103 datasheet). Above the threshold PVDO is 0. This check is a
+   * point-in-time qualification, not continuous supervision: it is called at
+   * each startup transition and before any Flash operation.
+   * Flash-operation protection under a dip stays in B3-B4. */
+  static uint8_t configured = 0;
+  if (!configured) {
+    __HAL_RCC_PWR_CLK_ENABLE();
+    MODIFY_REG(PWR->CR, PWR_CR_PLS, PWR_PVDLEVEL_7);
+    SET_BIT(PWR->CR, PWR_CR_PVDE);
+    busy_wait(2000u);                                  /* detector settling */
+    configured = 1;
+  }
+  if ((PWR->CR & PWR_CR_PLS) != PWR_PVDLEVEL_7) return 0;   /* actual readback */
+  if ((PWR->CR & PWR_CR_PVDE) == 0) return 0;
   if ((PWR->CSR & PWR_FLAG_PVDO) != 0) return 0;       /* supply below threshold */
   return 1;
 #else
@@ -151,7 +219,9 @@ void board_startup_fail(board_diag_reason_t reason) {
   TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = TIM1->CCR4 = 0;
   TIM8->CCR1 = TIM8->CCR2 = TIM8->CCR3 = TIM8->CCR4 = 0;
 
-  /* Diagnostics only: no UART command processing, no arming path. */
+  /* Terminal safe state: no UART command processing, no arming path, no
+   * dependency on SysTick or a working UART. The reason is in RAM and is also
+   * blinked on the LED. */
   for (;;) {
     for (uint32_t i = 0; i < (uint32_t)reason; i++) {
       HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);

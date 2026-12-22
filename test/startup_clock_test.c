@@ -59,7 +59,7 @@ static void set_valid(void) {
   host_iwdg.PR = 4;          /* /64 */
   host_iwdg.RLR = 4095;
   host_iwdg.SR = 0;
-  host_systick.CTRL = SysTick_CTRL_ENABLE_Msk | SysTick_CTRL_CLKSOURCE_Msk;
+  host_systick.CTRL = SysTick_CTRL_ENABLE_Msk | SysTick_CTRL_TICKINT_Msk | SysTick_CTRL_CLKSOURCE_Msk;
   host_systick.LOAD = SystemCoreClock / 1000u - 1u;
 }
 
@@ -99,8 +99,18 @@ int main(void) {
   host_systick.CTRL &= ~SysTick_CTRL_CLKSOURCE_Msk;
   expect(board_startup_systick_verify() == 0, "SysTick not on HCLK rejected");
   set_valid();
+  host_systick.CTRL = SysTick_CTRL_ENABLE_Msk | SysTick_CTRL_CLKSOURCE_Msk;   /* 5: no TICKINT */
+  expect(board_startup_systick_verify() == 0, "SysTick without tick interrupt rejected");
+  set_valid();
   host_systick.CTRL &= ~SysTick_CTRL_ENABLE_Msk;
   expect(board_startup_systick_verify() == 0, "stopped SysTick rejected");
+
+  set_valid();
+  host_tick = 0;
+  host_tick_auto_advance = 1;
+  expect(board_startup_tick_verify() == 1, "advancing HAL tick accepted");
+  host_tick_auto_advance = 0;
+  expect(board_startup_tick_verify() == 0, "stalled HAL tick rejected by the bounded wait");
 
   set_valid();
   expect(board_startup_watchdog_verify() == 1, "IWDG /64 reload 4095 accepted");
@@ -130,9 +140,27 @@ int main(void) {
   host_pwr.CSR = 0;
   expect(board_startup_power_verify() == 1, "supply above PVD threshold accepted");
   expect((host_pwr.CR & PWR_CR_PVDE) != 0, "PVD is enabled and read back");
-  set_valid();
+  expect((host_pwr.CR & PWR_CR_PLS) == PWR_PVDLEVEL_7, "PVD level is read back");
+  host_pwr.CR &= ~PWR_CR_PLS;
+  expect(board_startup_power_verify() == 0, "wrong PVD level readback rejected");
+  host_pwr.CR |= PWR_PVDLEVEL_7;
   host_pwr.CSR = PWR_FLAG_PVDO;
   expect(board_startup_power_verify() == 0, "supply below PVD threshold rejected");
+
+  /* A dip injected at each of the three startup transitions (initial,
+   * after the 500 ms delay, after the power latch) stops the sequence. */
+  for (int dip = 0; dip < 3; dip++) {
+    int reached = -1;
+    host_pwr.CR = PWR_PVDLEVEL_7 | PWR_CR_PVDE;
+    host_pwr.CSR = 0;
+    for (int step = 0; step < 3; step++) {
+      if (step == dip) host_pwr.CSR |= PWR_FLAG_PVDO;
+      if (!board_startup_power_verify()) { reached = step; break; }
+    }
+    char msg[64];
+    snprintf(msg, sizeof(msg), "power dip at startup transition %d is latched", dip);
+    expect(reached == dip, msg);
+  }
 
   printf(failures ? "startup clock: %d failure(s)\n" : "startup clock: all tests passed\n", failures);
   return failures ? 1 : 0;

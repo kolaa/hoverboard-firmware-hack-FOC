@@ -74,6 +74,24 @@ int main(void) {
   bad.journal_end = bad.journal_base;
   expect(board_profile_check_memory(p, &bad) == BOARD_CHECK_MEMORY, "empty journal range rejected");
 
+  /* Extreme values must not wrap into an accepted range. */
+  bad = o;
+  bad.flash_kib = 0xFFFFFFFFu;
+  bad.journal_end = 0xFFFFFFFFu;
+  expect(board_profile_check_memory(p, &bad) != BOARD_CHECK_OK, "extreme Flash/journal values rejected");
+  bad = o;
+  bad.eeprom_page0 = 0;
+  expect(board_profile_check_memory(p, &bad) == BOARD_CHECK_MEMORY, "EEPROM below Flash base rejected");
+  bad = o;
+  bad.journal_base = 0xFFFFFFFFu;
+  expect(board_profile_check_memory(p, &bad) == BOARD_CHECK_MEMORY, "journal base after its end rejected");
+  bad = o;
+  bad.journal_end = bad.journal_base + 1u;   // not page aligned
+  expect(board_profile_check_memory(p, &bad) == BOARD_CHECK_MEMORY, "unaligned journal end rejected");
+  bad = o;
+  bad.ram_kib = 0xFFFFFFFFu;
+  expect(board_profile_check_memory(p, &bad) == BOARD_CHECK_PROFILE, "impossible RAM size rejected");
+
   board_observed_t clk = o;
   clk.sysclk_hz = 0;
   expect(board_profile_check_clock(p, &clk) == BOARD_CHECK_CLOCK, "zero clock rejected");

@@ -33,6 +33,14 @@ $tests = @(
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_GD_RE") },
   @{ Name = "board_safety";    Src = @("Src/board_safety.c");
      Test = "test/board_safety_test.c" },
+  @{ Name = "board_safety_diag"; Src = @("Src/board_safety.c");
+     Test = "test/board_safety_diag_test.c"; Cflags = @("-DBOARD_DIAGNOSTIC_IMAGE=1") },
+  @{ Name = "startup_rx";     Src = @("Src/frame_parser.c", "Src/control_rx.c");
+     Test = "test/startup_rx_test.c" },
+  @{ Name = "power_stage";    Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
+     Test = "test/power_stage_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   @{ Name = "startup_clock";   Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
      Test = "test/startup_clock_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
