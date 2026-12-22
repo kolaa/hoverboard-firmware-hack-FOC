@@ -30,7 +30,10 @@ foreach ($line in (& $readelf -lW $elfPath)) {
 }
 if ($null -eq $vectorOffset) { Write-Host "FAIL: no LOAD contains 0x08000000"; exit 1 }
 
-$powershell = (Get-Command powershell).Source
+$pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+$powershellCmd = Get-Command powershell -ErrorAction SilentlyContinue
+$powershell = if ($pwshCmd) { $pwshCmd.Source } elseif ($powershellCmd) { $powershellCmd.Source } else { $null }
+if (-not $powershell) { Write-Host "FAIL: neither pwsh nor powershell found"; exit 1 }
 function Invoke-Checker([string]$path) {
   # A failing checker writes to stderr; do not let PS 5 turn that into a
   # terminating NativeCommandError.
@@ -54,7 +57,7 @@ function Expect {
   else { Write-Host "FAIL: $What (exit $Code)"; $script:failures++ }
 }
 
-$tmp = Join-Path $env:TEMP ("elfcheck_" + [guid]::NewGuid().ToString('N') + ".elf")
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("elfcheck_" + [guid]::NewGuid().ToString('N') + ".elf")
 
 Expect "unmodified ELF accepted" (Invoke-Checker $elfPath) $false
 

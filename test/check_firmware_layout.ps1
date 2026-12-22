@@ -33,12 +33,14 @@ $segments = @()
 foreach ($line in $program) {
   if ($line -match '^\s*LOAD\s') {
     $t = $line.Trim() -split '\s+'
+    # Flags can be "R E" (two tokens); the last token is the alignment.
+    $flags = ($t[6..($t.Count - 2)] -join ' ')
     $segments += [pscustomobject]@{
       Vaddr      = [Convert]::ToUInt64($t[2], 16)
       Paddr      = [Convert]::ToUInt64($t[3], 16)
       Filesz     = [Convert]::ToUInt64($t[4], 16)
       Memsz      = [Convert]::ToUInt64($t[5], 16)
-      Executable = ($t[6] -match 'E')
+      Executable = ($flags -match 'E')
     }
   }
 }
@@ -53,7 +55,7 @@ if ($segments.Count -gt 0) {
 }
 
 if ($objcopy -and $imageBaseOk) {
-  $binPath = Join-Path $env:TEMP ("layout_" + [guid]::NewGuid().ToString('N') + ".bin")
+  $binPath = Join-Path ([IO.Path]::GetTempPath()) ("layout_" + [guid]::NewGuid().ToString('N') + ".bin")
   & $objcopy -O binary $elfPath $binPath
   if ($LASTEXITCODE -eq 0 -and (Test-Path $binPath)) {
     $bytes = [IO.File]::ReadAllBytes($binPath)
