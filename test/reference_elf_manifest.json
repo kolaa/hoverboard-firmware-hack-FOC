@@ -86,10 +86,10 @@
     "recorded_at": "2026-12-22",
     "USART_ST_RC": {
       "status": "built",
-      "elf_sha256": "5F6E0ACFFE18092ABDD1115E82F3EC4B1FFBC6CC1476ED183028AB1210A1DC6E",
-      "elf_bytes": 492664,
-      "bin_sha256": "3D6C0FDEB5E6435EF6660D64F2DE4BD0A5DB8D8EEBFFF763A722756745C9A06C",
-      "bin_bytes": 32056,
+      "elf_sha256": "C5408F23E7C79ED6002F9FE742038149C968E73D4C718E5D592D3C5993DA1CAB",
+      "elf_bytes": 492744,
+      "bin_sha256": "939075A1027750D5429EB4CC0C2E5199FFA87D8AAE5D4FD52744C0D4349410B4",
+      "bin_bytes": 32052,
       "note": "Diagnostic image (BOARD_DIAGNOSTIC_IMAGE=1): outputs are permanently inhibited."
     },
     "USART_GD_RE": {
