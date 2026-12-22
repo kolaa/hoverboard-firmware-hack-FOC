@@ -5,8 +5,8 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $inc  = Join-Path $root "Inc"
 $hal  = Join-Path $root "test/hal_model"
-$probe = Join-Path $env:TEMP "board_profile_probe.c"
-$obj   = Join-Path $env:TEMP "board_profile_probe.o"
+$probe = Join-Path ([IO.Path]::GetTempPath()) "board_profile_probe.c"
+$obj   = Join-Path ([IO.Path]::GetTempPath()) "board_profile_probe.o"
 Set-Content -Path $probe -Value '#include "board_profile.h"
 int probe(void) { return (int)board_profile_get()->id; }'
 
