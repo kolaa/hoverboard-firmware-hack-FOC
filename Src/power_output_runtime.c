@@ -16,7 +16,9 @@ static uint8_t terminalMoeFault;
 
 #ifdef POWER_OUTPUT_TEST_HOOKS
 static int clearFailRemaining;
+static int aoeStuckRemaining;
 void PowerOutput_TestInjectClearFail(int n) { clearFailRemaining = n; }
+void PowerOutput_TestInjectAoeStuck(int n) { aoeStuckRemaining = n; }
 #endif
 
 static uint32_t primask_save(void) {
@@ -48,7 +50,15 @@ static int moe_write_both(int on) {
   LEFT_TIM->BDTR  &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
   uint32_t gap = DWT->CYCCNT - t0;
   if (gap > maxMoeOffGapCycles) maxMoeOffGapCycles = gap;
-  return ((RIGHT_TIM->BDTR & TIM_BDTR_MOE) == 0) && ((LEFT_TIM->BDTR & TIM_BDTR_MOE) == 0);
+  /* The readback covers both MOE and AOE on both timers. The test hook only
+   * reports a stuck AOE bit; it never writes the register. */
+  int aoe = ((RIGHT_TIM->BDTR | LEFT_TIM->BDTR) & TIM_BDTR_AOE) != 0;
+#ifdef POWER_OUTPUT_TEST_HOOKS
+  if (aoeStuckRemaining > 0) { aoeStuckRemaining--; aoe = 1; }
+#endif
+  return !aoe &&
+         ((RIGHT_TIM->BDTR & TIM_BDTR_MOE) == 0) &&
+         ((LEFT_TIM->BDTR  & TIM_BDTR_MOE) == 0);
 }
 
 /* Clear both bridges; if the readback refuses, escalate to disconnecting the
@@ -125,19 +135,48 @@ void PowerOutput_Inhibit(void) {
   primask_restore(primask);
 }
 
-/* Current-limit path: classify the clear before the owner sees it. The AOE
- * check must run before the clear, because clearing MOE also clears AOE. */
+/* Current-limit path: classify the clear before the owner sees it. The AOE and
+ * break checks must run before the clear, because clearing MOE also clears AOE
+ * and would hide a hardware fault. */
 void PowerOutput_Chop(void) {
   uint32_t primask = primask_save();
-  if (((RIGHT_TIM->BDTR | LEFT_TIM->BDTR) & TIM_BDTR_AOE) != 0) {
-    power_output_note_unexpected(&g, POWER_OFF_CAUSE_HARDWARE_FAULT);
+  int rightOn = (RIGHT_TIM->BDTR & TIM_BDTR_MOE) != 0;
+  int leftOn  = (LEFT_TIM->BDTR  & TIM_BDTR_MOE) != 0;
+  int aoe     = ((RIGHT_TIM->BDTR | LEFT_TIM->BDTR) & TIM_BDTR_AOE) != 0;
+  int hwBreak = ((RIGHT_TIM->SR | LEFT_TIM->SR) & TIM_SR_BIF) != 0;
+  int armed   = power_output_is_armed(&g);
+  power_off_cause_t cause = power_output_off_cause(&g);
+  int chopping = (cause == POWER_OFF_CAUSE_CURRENT_LIMIT);
+  int expectedOn = armed && !chopping;
+  int moeMatches = expectedOn ? (rightOn && leftOn) : (!rightOn && !leftOn);
+  int permissionCurrent = g.armBound && (g.armGeneration > g.revokedThrough);
+  int hardwareCause = (cause == POWER_OFF_CAUSE_HARDWARE_FAULT ||
+                       cause == POWER_OFF_CAUSE_UNEXPECTED);
+
+  if (aoe || hwBreak || hardwareCause || (armed && (!moeMatches || !permissionCurrent))) {
+    power_off_cause_t c = (aoe || hwBreak || cause == POWER_OFF_CAUSE_HARDWARE_FAULT)
+                          ? POWER_OFF_CAUSE_HARDWARE_FAULT : POWER_OFF_CAUSE_UNEXPECTED;
+    power_output_note_unexpected(&g, c);
     (void)moe_force_off();
     primask_restore(primask);
     return;
   }
+
+  if (!armed) {
+    /* Nothing enabled: only make sure the bridges are off, never classify. */
+    if (!moe_write_both(0)) {
+      power_output_note_unexpected(&g, POWER_OFF_CAUSE_HARDWARE_FAULT);
+      (void)moe_force_off();
+    }
+    primask_restore(primask);
+    return;
+  }
+
   power_output_note_current_limit(&g);
   if (!moe_write_both(0)) {
-    (void)moe_force_off();   /* readback failed: escalate, do not trust the clear */
+    /* First failed readback: emergency shutdown, never keep the permission. */
+    power_output_note_unexpected(&g, POWER_OFF_CAUSE_HARDWARE_FAULT);
+    (void)moe_force_off();
   }
   primask_restore(primask);
 }
@@ -196,8 +235,8 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
   }
 
   uint8_t rightUpdate = 0, leftUpdate = 0;
-  if (RIGHT_TIM->SR & TIM_SR_UIF) { rightUpdate = 1; RIGHT_TIM->SR = (uint16_t)~TIM_SR_UIF; }
-  if (LEFT_TIM->SR  & TIM_SR_UIF) { leftUpdate  = 1; LEFT_TIM->SR  = (uint16_t)~TIM_SR_UIF; }
+  if (RIGHT_TIM->SR & TIM_SR_UIF) { rightUpdate = 1; RIGHT_TIM->SR &= ~TIM_SR_UIF; }
+  if (LEFT_TIM->SR  & TIM_SR_UIF) { leftUpdate  = 1; LEFT_TIM->SR  &= ~TIM_SR_UIF; }
 
   uint32_t gen = g.generation;
   power_output_action_t action = power_output_step(&g, in, gen, rightUpdate, leftUpdate);
@@ -225,8 +264,8 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
       write_safe_ccrs();
       /* Drop any update event that happened before or during the safe write:
        * only a UEV strictly after this point may confirm the CCR set. */
-      RIGHT_TIM->SR = (uint16_t)~TIM_SR_UIF;
-      LEFT_TIM->SR  = (uint16_t)~TIM_SR_UIF;
+      RIGHT_TIM->SR &= ~TIM_SR_UIF;
+      LEFT_TIM->SR  &= ~TIM_SR_UIF;
       uint32_t primask = primask_save();
       (void)moe_force_off();
       primask_restore(primask);

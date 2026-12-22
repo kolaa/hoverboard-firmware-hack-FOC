@@ -37,8 +37,9 @@ uint32_t PowerOutput_MaxMoeGapCycles(void);      /* on direction, two writes */
 uint32_t PowerOutput_MaxMoeOffGapCycles(void);   /* off direction, two writes */
 
 #ifdef POWER_OUTPUT_TEST_HOOKS
-/* Host test only: make the next N MOE clear readbacks fail. */
+/* Host test only: make the next N MOE clear readbacks fail / keep AOE set. */
 void PowerOutput_TestInjectClearFail(int n);
+void PowerOutput_TestInjectAoeStuck(int n);
 #endif
 
 /* Called at the end of the FOC interrupt with fresh inputs. */

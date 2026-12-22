@@ -287,6 +287,43 @@ int main(void) {
   expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_HARDWARE_FAULT, "AOE plus chop latches HARDWARE_FAULT");
   TIM1->BDTR &= ~TIM_BDTR_AOE;
 
+  /* B2-13: an unexpected MOE loss in the same frame as a chop must not be
+   * classified as a normal current limit and must never recover. */
+  for (int side = 0; side < 3; side++) {
+    in = valid_inputs();
+    arm_with(72 + (uint32_t)side, &in);
+    if (side != 1) TIM1->BDTR &= ~TIM_BDTR_MOE;   /* right */
+    if (side != 0) TIM8->BDTR &= ~TIM_BDTR_MOE;   /* left */
+    in.leftCurrent = 500;
+    PowerOutput_Chop();
+    PowerOutput_FocStep(&in);
+    in.leftCurrent = 10;
+    PowerOutput_FocStep(&in);
+    PowerOutput_FocStep(&in);
+    char msg[80];
+    snprintf(msg, sizeof(msg), "unexpected MOE loss plus chop cannot recover (%d)", side);
+    expect(moe_none() && !PowerOutput_Armed(), msg);
+  }
+
+  /* Hardware break flag and a chop in the same frame. */
+  in = valid_inputs();
+  arm_with(75, &in);
+  TIM1->SR = TIM_SR_BIF;
+  in.leftCurrent = 500;
+  PowerOutput_Chop();
+  expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_HARDWARE_FAULT, "BreakFlagAndChopSameFrame latches HARDWARE_FAULT");
+  TIM1->SR = 0;
+
+  /* Repeated legitimate chopping still recovers. */
+  in = valid_inputs();
+  arm_with(76, &in);
+  PowerOutput_Chop();
+  PowerOutput_Chop();   /* both MOE already legitimately off */
+  expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_CURRENT_LIMIT, "repeated chop keeps CURRENT_LIMIT");
+  in.leftCurrent = 10;
+  PowerOutput_FocStep(&in);
+  PowerOutput_FocStep(&in);
+  expect(moe_both(), "RepeatedLegitimateChopStillRecovers");
 
 #ifdef POWER_OUTPUT_TEST_HOOKS
   /* B2-11: a persistent MOE clear readback failure is terminal. */
@@ -308,6 +345,41 @@ int main(void) {
   PowerOutput_FocStep(&in);
   expect(!PowerOutput_Armed(), "terminal clear failure cannot be re-armed");
   PowerOutput_TestInjectClearFail(0);
+
+  /* B2-14: one or two failed clear readbacks during a chop revoke. */
+  for (int fails = 1; fails <= 2; fails++) {
+    board_safety_init();
+    board_safety_authorize_startup();
+    model_reset();
+    TIM1->ARR = TIM8->ARR = 2000;
+    PowerOutput_Init();
+    in = valid_inputs();
+    arm_with(90 + (uint32_t)fails * 2, &in);
+    expect(PowerOutput_Armed(), "chop readback test armed");
+    PowerOutput_TestInjectClearFail(fails);
+    PowerOutput_Chop();
+    expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_HARDWARE_FAULT,
+           "chop clear readback failure latches HARDWARE_FAULT");
+    expect(!PowerOutput_Armed(), "chop clear readback failure revokes");
+    in.leftCurrent = 10;
+    PowerOutput_FocStep(&in);
+    PowerOutput_FocStep(&in);
+    expect(moe_none(), "no recovery through chopping after a clear failure");
+  }
+
+  /* B2-14: an AOE clear readback failure is also a hardware fault. */
+  board_safety_init();
+  board_safety_authorize_startup();
+  model_reset();
+  TIM1->ARR = TIM8->ARR = 2000;
+  PowerOutput_Init();
+  in = valid_inputs();
+  arm_with(96, &in);
+  PowerOutput_TestInjectAoeStuck(1);
+  PowerOutput_Chop();
+  expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_HARDWARE_FAULT &&
+         !PowerOutput_Armed(), "ChopAoeClearReadbackFailure");
+  PowerOutput_TestInjectAoeStuck(0);
 #endif
 
   printf(failures ? "moe_owner_hw: %d failure(s)\n" : "moe_owner_hw: all tests passed\n", failures);

@@ -813,9 +813,7 @@ int main(void) {
         TranspotterControlOutput tco;
         Transpotter_Evaluate(&tci, &tco);
 
-        if (tco.enable) {
-          enable = 1;
-        }
+        enable = Transpotter_NextEnable((uint8_t)enable, &tco);
         if (tco.applyMotion) {
           int16_t tpR, tpL;
           #ifdef INVERT_R_DIRECTION
@@ -837,8 +835,6 @@ int main(void) {
               enable = 0;
             }
           }
-        } else {
-          enable = 0;
         }
         timeoutCntGen = 0;
         timeoutFlgGen = 0;

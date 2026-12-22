@@ -39,8 +39,11 @@ $tests = @(
      Test = "test/startup_rx_test.c" },
   @{ Name = "arm_intent";     Src = @("Src/arm_intent.c");
      Test = "test/arm_intent_test.c" },
-  @{ Name = "transpotter_control"; Src = @("Src/power_output.c", "Src/transpotter_control.c");
-     Test = "test/transpotter_control_test.c"; Cflags = @("-DVARIANT_TRANSPOTTER") },
+  @{ Name = "transpotter_control";
+     Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/arm_intent.c", "Src/transpotter_control.c", "test/hal_model/hal_model.c");
+     Test = "test/transpotter_control_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_TRANSPOTTER", "-DBOARD_PROFILE_USART_ST_RC",
+                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   @{ Name = "power_output";   Src = @("Src/power_output.c");
      Test = "test/power_output_test.c" },
   @{ Name = "b2_integration"; Src = @("Src/control_safety.c", "Src/power_output.c", "Src/board_safety.c", "Src/arm_intent.c");

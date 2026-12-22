@@ -21,9 +21,16 @@ power_off_cause_t power_output_off_cause(const power_output_t *p) {
   return (power_off_cause_t)p->offCause;
 }
 
+/* Cause priority: a hardware error is never overwritten by an ordinary
+ * current limit or a later, weaker classification. */
+static int cause_is_hardware(uint8_t c) {
+  return c == POWER_OFF_CAUSE_HARDWARE_FAULT || c == POWER_OFF_CAUSE_UNEXPECTED;
+}
+
 void power_output_note_unexpected(power_output_t *p, power_off_cause_t cause) {
   revoke_internal(p);
-  p->offCause = (uint8_t)cause;   /* keep the specific terminal cause */
+  if (p->offCause == POWER_OFF_CAUSE_HARDWARE_FAULT) return;   /* keep the strongest */
+  p->offCause = (uint8_t)cause;
 }
 
 void power_output_note_restored(power_output_t *p) {
@@ -31,6 +38,7 @@ void power_output_note_restored(power_output_t *p) {
 }
 
 void power_output_note_current_limit(power_output_t *p) {
+  if (cause_is_hardware(p->offCause)) return;   /* do not mask a hardware fault */
   p->offCause = POWER_OFF_CAUSE_CURRENT_LIMIT;
   p->chopping = 1;
   p->goodFrames = 0;

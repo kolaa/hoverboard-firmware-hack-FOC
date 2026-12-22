@@ -28,4 +28,8 @@ typedef struct {
 
 void Transpotter_Evaluate(const TranspotterControlInput *in, TranspotterControlOutput *out);
 
+/* Next motor enable from the previous one and the evaluated output. The
+ * intermediate range (-300, 0] keeps the previous value, as main.c did. */
+uint8_t Transpotter_NextEnable(uint8_t prevEnable, const TranspotterControlOutput *out);
+
 #endif /* TRANSPOTTER_CONTROL_H */

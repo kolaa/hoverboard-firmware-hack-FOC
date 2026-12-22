@@ -15,3 +15,10 @@ void Transpotter_Evaluate(const TranspotterControlInput *in, TranspotterControlO
     out->enable = 0;                                           /* too far: re-inhibit */
   }
 }
+
+uint8_t Transpotter_NextEnable(uint8_t prevEnable, const TranspotterControlOutput *out) {
+  uint8_t next = prevEnable;
+  if (out->enable) next = 1;
+  if (!out->applyMotion) next = 0;
+  return next;
+}

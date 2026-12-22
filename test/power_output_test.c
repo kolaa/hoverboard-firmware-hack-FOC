@@ -222,6 +222,15 @@ int main(void) {
   power_output_set_arm_generation(&p, 0xFFFFFFFFu);
   expect(power_output_request(&p) == 0, "after exhaustion every new intent is refused");
 
+  /* Cause priority: a hardware fault is not overwritten by a later chop. */
+  power_output_init(&p);
+  power_output_set_arm_generation(&p, 40);
+  (void)power_output_request(&p);
+  power_output_note_unexpected(&p, POWER_OFF_CAUSE_HARDWARE_FAULT);
+  power_output_note_current_limit(&p);
+  expect(power_output_off_cause(&p) == POWER_OFF_CAUSE_HARDWARE_FAULT,
+         "a current limit does not mask a hardware fault");
+
   /* B2-12: deadline with reserve. */
   expect(power_output_deadline_ok(1000, 4000, 200) == 1, "deadline with margin accepted");
   expect(power_output_deadline_ok(3800, 4000, 200) == 1, "exact margin boundary accepted");
