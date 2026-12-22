@@ -11,17 +11,18 @@ static uint16_t transpotter_distance;
 static uint8_t have_usart_snapshot;
 static uint8_t have_transpotter_distance;
 
-#if !defined(VARIANT_HOVERBOARD)
 #if defined(VARIANT_TRANSPOTTER)
-static const uint16_t legacy_virt[] = { 1337u };
+const uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = { 1337u };
 #define CONFIG_LEGACY_ALLOWED_COUNT 1u
+#elif defined(VARIANT_HOVERBOARD)
+const uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = { 1000u };
+#define CONFIG_LEGACY_ALLOWED_COUNT 0u
 #else
-static const uint16_t legacy_virt[] = {
+const uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = {
   1000u, 1001u, 1002u, 1003u, 1004u, 1005u, 1006u, 1007u, 1008u, 1009u,
   1010u, 1011u, 1012u, 1013u, 1014u, 1015u, 1016u, 1017u, 1018u
 };
 #define CONFIG_LEGACY_ALLOWED_COUNT ((uint8_t)(3u + 8u * INPUTS_NR))
-#endif
 #endif
 
 static int get_raw(const config_inspection_t *insp, uint16_t virt, uint16_t *raw) {
@@ -133,7 +134,7 @@ int config_store_load(void) {
   return 1;
 #else
   config_inspection_status_t s = config_store_inspect(config_flash_read_word, NULL,
-                                                      legacy_virt, (uint8_t)CONFIG_LEGACY_ALLOWED_COUNT,
+                                                      VirtAddVarTab, (uint8_t)CONFIG_LEGACY_ALLOWED_COUNT,
                                                       &inspection);
   if (s == CONFIG_INSPECT_EMPTY) {
     status = CONFIG_STORE_STATUS_EMPTY;

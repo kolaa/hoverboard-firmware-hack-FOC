@@ -192,14 +192,9 @@ LCD_PCF8574_HandleTypeDef lcd;
 
 #ifdef VARIANT_TRANSPOTTER
 uint16_t setDistance;                              // target distance in cm
-uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = {1337};       // Virtual address defined by the user: 0xFFFF value is prohibited
 static   uint8_t  saveValue_valid = 0;
-#elif !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
-uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = {1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009,
-                                     1010, 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018};
-#else
-uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = {1000};       // Dummy virtual address to avoid warnings
 #endif
+/* The virtual address table lives in config_store.c (single source of truth). */
 
 
 //------------------------------------------------------------------------

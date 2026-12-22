@@ -27,6 +27,10 @@ $tests = @(
      Cflags = @("-DEEPROM_LEGACY_ENABLE") },
   @{ Name = "config_inspector"; Src = @("Src/config_inspector.c");
      Test = "test/config_inspector_test.c" },
+  @{ Name = "config_flash_read"; Src = @("Src/config_flash_read.c", "Src/board_profile.c",
+                                         "test/eeprom_host/flash_model.c");
+     Test = "test/config_flash_read_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
   @{ Name = "config_store_st"; Src = @("Src/config_store.c", "Src/config_inspector.c", "Src/config_flash_read.c",
                                        "Src/board_profile.c", "test/eeprom_host/flash_model.c");
      Test = "test/config_store_test.c"; Inc = @("test/hal_model");

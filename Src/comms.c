@@ -55,7 +55,7 @@ extern P    rtP_Right;
 extern InputStruct input1[];            // input structure
 extern InputStruct input2[];            // input structure
 
-extern uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS];
+extern const uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS];
 extern int16_t speedAvg;                      // average measured speed
 extern int16_t speedAvgAbs;                   // average measured speed in absolute
 extern uint8_t ctrlModReqRaw;

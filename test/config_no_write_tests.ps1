@@ -116,6 +116,15 @@ function Get-ConfigViolations([string]$root) {
     if ($util -notmatch 'saveValue_valid') {
       Add "Transpotter distance save path no longer reaches the rejection branch"
     }
+    if ($util -match 'uint16_t\s+VirtAddVarTab\s*\[') {
+      Add "util.c duplicates the virtual address table owned by config_store.c"
+    }
+  }
+
+  $configStore = Read-Source "Src/config_store.c"
+  if ($null -eq $configStore) { Add "Src/config_store.c is missing" }
+  elseif ($configStore -notmatch 'const\s+uint16_t\s+VirtAddVarTab\s*\[') {
+    Add "config_store.c no longer owns the single virtual address table"
   }
 
   $comms = Read-Source "Src/comms.c"
@@ -143,6 +152,9 @@ function Get-ConfigViolations([string]$root) {
     if ($main -notmatch 'configInvalidServiceLoop\s*\([^)]*\)\s*\{[\s\S]*?sendDiagnostics\s*\(' -or
         $main -notmatch 'configInvalidServiceLoop\s*\([^)]*\)\s*\{[\s\S]*?sendArmStateIfChanged\s*\(') {
       Add "CONFIG_INVALID diagnostic/DISARM frames are missing"
+    }
+    if ($main -notmatch 'configInvalidServiceLoop\s*\([^)]*\)\s*\{[\s\S]*?HAL_GPIO_WritePin\s*\(\s*LED_PORT\s*,\s*LED_PIN') {
+      Add "CONFIG_INVALID service loop has no LED indication"
     }
     if ($main -notmatch 'DIAG_FAULT_CONFIG_INVALID') {
       Add "diagnostics frame no longer reports CONFIG_INVALID"

@@ -427,6 +427,8 @@ static void configInvalidServiceLoop(void) {
   sendDiagnostics(0);
   sendArmStateIfChanged();
   uint32_t lastDiag = HAL_GetTick();
+  uint32_t lastLed = HAL_GetTick();
+  uint8_t ledOn = 0;
   for (;;) {
     iwdgRefresh();
     #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
@@ -443,9 +445,15 @@ static void configInvalidServiceLoop(void) {
     /* Never leave the disabled state even if a command was parsed. */
     armRequested = 0;
     enable = 0;
-    if ((uint32_t)(HAL_GetTick() - lastDiag) >= 500u) {
-      lastDiag = HAL_GetTick();
+    uint32_t now = HAL_GetTick();
+    if ((uint32_t)(now - lastDiag) >= 500u) {
+      lastDiag = now;
       sendDiagnostics(0);
+    }
+    if ((uint32_t)(now - lastLed) >= 500u) {
+      lastLed = now;
+      ledOn = (uint8_t)(ledOn ? 0u : 1u);
+      HAL_GPIO_WritePin(LED_PORT, LED_PIN, ledOn ? GPIO_PIN_SET : GPIO_PIN_RESET);
     }
     sendArmStateIfChanged();
     armStatusService();
