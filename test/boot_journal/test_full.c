@@ -450,8 +450,8 @@ static int run_segment(int index, int segments) {
 }
 
 static bool parse_u32(const char *text, uint32_t *out) {
-  if (text == NULL || *text == 0) {
-    return false;
+  if (text == NULL || text[0] < '0' || text[0] > '9') {
+    return false; /* rejects empty, leading '-' and other signs/space */
   }
   errno = 0;
   char *end = NULL;
@@ -470,8 +470,9 @@ static bool parse_u32(const char *text, uint32_t *out) {
 }
 
 static bool parse_hex32(const char *text, uint32_t *out) {
-  if (text == NULL || *text == 0) {
-    return false;
+  if (text == NULL || !((text[0] >= '0' && text[0] <= '9') || (text[0] >= 'A' && text[0] <= 'F') ||
+                        (text[0] >= 'a' && text[0] <= 'f'))) {
+    return false; /* rejects empty and a leading '-' */
   }
   errno = 0;
   char *end = NULL;
@@ -489,7 +490,44 @@ static bool parse_hex32(const char *text, uint32_t *out) {
   return true;
 }
 
+/* Counts of one checkpoint. The sum is formed in uint64 so a wrapped uint32
+ * total can never look complete. */
+static bool segment_counts_valid(uint32_t exp, uint32_t ok, uint32_t lockout, uint32_t mismatches) {
+  return ok <= exp && lockout <= exp && (uint64_t)ok + (uint64_t)lockout == (uint64_t)exp &&
+         mismatches == 0;
+}
+
+static bool manifest_self_checks(void) {
+  bool good = true;
+  uint32_t value = 0;
+  if (parse_u32("-1", &value)) {
+    printf("SELF CHECK FAIL: negative number accepted\n");
+    good = false;
+  }
+  if (parse_u32("4294967296", &value)) {
+    printf("SELF CHECK FAIL: 32-bit overflow accepted\n");
+    good = false;
+  }
+  if (!parse_u32("4279928", &value) || value != 4279928u) {
+    printf("SELF CHECK FAIL: valid number rejected\n");
+    good = false;
+  }
+  /* The reviewer's formally complete but overflowing checkpoint. */
+  if (segment_counts_valid(4279928u, 0xFFFFFFFFu, 4279929u, 0u)) {
+    printf("SELF CHECK FAIL: wrapped ok+lockout accepted\n");
+    good = false;
+  }
+  if (!segment_counts_valid(66873u, 66873u, 0u, 0u)) {
+    printf("SELF CHECK FAIL: valid counts rejected\n");
+    good = false;
+  }
+  return good;
+}
+
 static int aggregate(int segments) {
+  if (!manifest_self_checks()) {
+    return 1;
+  }
   full_fixture_t manifest[7];
   uint32_t total = 0;
   uint32_t hash = 0;
@@ -600,7 +638,7 @@ static int aggregate(int segments) {
              i, file_hash, hash, build, full_build_id(), start, end, want_start, want_end);
       return 3;
     }
-    if (exp != end - start || ok + lockout != exp || mismatches != 0) {
+    if (exp != end - start || !segment_counts_valid(exp, ok, lockout, mismatches)) {
       printf("INCOMPLETE: segment %d counts are inconsistent (experiences=%u ok=%u lockout=%u mismatches=%u)\n",
              i, exp, ok, lockout, mismatches);
       return 3;
