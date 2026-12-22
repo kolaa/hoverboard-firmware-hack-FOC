@@ -32,6 +32,19 @@ jobs:
     - name: PlatformIO Run
       run: pio run
 
+    # Post-build ELF contract: 64 KiB application region, 48 KiB RAM,
+    # architecture, entry vector and initial MSP.
+    - name: Layout checker tests
+      shell: pwsh
+      run: ./test/firmware_layout_tests.ps1
+    - name: Firmware layout check
+      shell: pwsh
+      run: |
+        Get-ChildItem .pio/build -Directory | ForEach-Object {
+          $elf = Join-Path $_.FullName 'firmware.elf'
+          if (Test-Path $elf) { ./test/check_firmware_layout.ps1 -Elf $elf }
+        }
+
     - name: 'Upload Build Artifact'
       uses: actions/upload-artifact@v4
       with:
