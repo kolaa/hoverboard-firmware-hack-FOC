@@ -49,6 +49,12 @@ jobs:
     - name: MOE ELF mutation test
       shell: pwsh
       run: ./test/moe_elf_mutation_test.ps1
+    - name: EEPROM read-only source/path audit
+      shell: pwsh
+      run: ./test/config_no_write_tests.ps1
+    - name: EEPROM host tests
+      shell: pwsh
+      run: ./test/run_host_tests.ps1 -Filter config_
     - name: Firmware layout check (mandatory images)
       shell: pwsh
       run: |

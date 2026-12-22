@@ -35,6 +35,7 @@
 #include "board_profile.h"
 #include "board_safety.h"
 #include "board_startup.h"
+#include "config_store.h"
 #include "power_output_runtime.h"
 #include "transpotter_control.h"
 
@@ -474,7 +475,7 @@ int main(void) {
   BLDC_Init();         // BLDC Controller Init (sets the default limits)
   Input_Lim_Init();    // Input Limitations Init
   Input_Init();        // Input Init (UART/PPM/PWM, no EEPROM)
-  if (!board_startup_power_verify()) {          // never enter EE_Init after a dip
+  if (!board_startup_power_verify()) {          // never read EEPROM after a dip
     board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
   }
   if (!configLoad()) { // EEPROM read is separate from Input_Init
@@ -634,9 +635,9 @@ int main(void) {
       safeIn.neutralFrames  = consecutiveNeutralFrames;
       safeIn.neutralStartMs = neutralStartTick;
       #if defined(REQUIRE_EXPLICIT_ARM)
-      safeIn.armAllowed     = armRequested;
+      safeIn.armAllowed     = armRequested && config_store_arm_allowed();
       #else
-      safeIn.armAllowed     = 1;
+      safeIn.armAllowed     = config_store_arm_allowed();
       #endif
 
       ControlSafetyOutput safeOut = ControlSafety_Update(&motorSafety, &safeIn);
@@ -814,6 +815,7 @@ int main(void) {
         Transpotter_Evaluate(&tci, &tco);
 
         enable = Transpotter_NextEnable((uint8_t)enable, &tco);
+        if (!config_store_arm_allowed()) enable = 0;
         if (tco.applyMotion) {
           int16_t tpR, tpL;
           #ifdef INVERT_R_DIRECTION

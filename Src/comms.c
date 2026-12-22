@@ -24,7 +24,7 @@
 #include "stm32f1xx_hal.h"
 #include "config.h"
 #include "defines.h"
-#include "eeprom.h"
+#include "config_store.h"
 #include "BLDC_controller.h"
 #include "util.h"
 #include "comms.h"
@@ -55,7 +55,7 @@ extern P    rtP_Right;
 extern InputStruct input1[];            // input structure
 extern InputStruct input2[];            // input structure
 
-extern uint16_t VirtAddVarTab[NB_OF_VAR];
+extern uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS];
 extern int16_t speedAvg;                      // average measured speed
 extern int16_t speedAvgAbs;                   // average measured speed in absolute
 extern uint8_t ctrlModReqRaw;
@@ -398,21 +398,9 @@ int8_t incrParamVal(uint8_t index) {
 
 // Get internal Parameter value and save it to EEprom for all paraemeter with an address assigned 
 int8_t saveAllParamVal() {
-  uint8_t eeOk = 1;
-  HAL_FLASH_Unlock();
-  eeOk &= (EE_WriteVariable(VirtAddVarTab[0] , (uint16_t)FLASH_WRITE_KEY) == HAL_OK);
-  for(int i=0;i<PARAM_SIZE(params);i++){ 
-    // Only Parameters with eeprom address can be saved
-    if (params[i].addr){
-      eeOk &= (EE_WriteVariable(VirtAddVarTab[params[i].addr] , (uint16_t)getParamValInt(i)) == HAL_OK);
-    }
-  }
-  HAL_FLASH_Lock();
-  if (!eeOk) {
-    printf("! EEPROM write failed\r\n");
-    return 0;
-  }
-  return 1;
+  (void)config_store_save_legacy();   /* B3: read-only, explicit rejection */
+  printf("! EEPROM write rejected (read-only B3)\r\n");
+  return 0;
 }
 
 // Translate from Internal to External format
@@ -445,34 +433,18 @@ int32_t getParamInitExt(uint8_t index) {
 // Get Parameter value with EEprom data if address is avalaible, init/config.h value otherwise
 int16_t getParamInitInt(uint8_t index){
   if (params[index].addr){
-    // if EEPROM address is specified, init from EEPROM address
-    uint16_t writeCheck = 0, readVal = 0;
-    uint8_t writeCheckFound, readValFound;
-    
-    HAL_FLASH_Unlock();
-    writeCheckFound = (EE_ReadVariable(VirtAddVarTab[0], &writeCheck) == 0);
-    readValFound     = (EE_ReadVariable(VirtAddVarTab[params[index].addr] , &readVal) == 0);
-    HAL_FLASH_Lock();
-    
-    // EEPROM was written, use stored value
-    if (writeCheckFound && readValFound && writeCheck == FLASH_WRITE_KEY){
-      return readVal;
-    }else{
-      // Use init value from array
-      if (params[index].initFormat){
-        // Init Value is in External format (e.g. PHA_ADV_MAX is 25 deg)
-        return extToInt(index,params[index].init);
-      }else{
-        return params[index].init;
-      }
+    // Read from the validated read-only RAM snapshot, never from Flash directly.
+    uint16_t readVal = 0;
+    if (config_store_debug_value(VirtAddVarTab[params[index].addr], &readVal)) {
+      return (int16_t)readVal;
     }
+  }
+  // Use init value from array
+  if (params[index].initFormat){
+    // Init Value is in External format (e.g. PHA_ADV_MAX is 25 deg)
+    return extToInt(index,params[index].init);
   }else{
-    if (params[index].initFormat){
-      // Init Value is in External format (e.g. PHA_ADV_MAX is 25 deg)
-      return extToInt(index,params[index].init);
-    }else{
-      return params[index].init;
-    }
+    return params[index].init;
   }
 }
 

@@ -35,6 +35,13 @@
   ******************************************************************************
   */
 
+/*
+ * ARM-12.3 T0.1 B3: the legacy write/format implementation is isolated from
+ * production builds. It remains compiled only for the host negative test that
+ * reproduces the original data-loss defect (see test/eeprom_host_test.c).
+ */
+#ifdef EEPROM_LEGACY_ENABLE
+
 /** @addtogroup EEPROM_Emulation
   * @{
   */
@@ -729,3 +736,7 @@ static uint16_t EE_PageTransfer(uint16_t VirtAddress, uint16_t Data)
   */
 
 /************************ (C) COPYRIGHT STMicroelectronics *****END OF FILE****/
+
+#else
+typedef int eeprom_legacy_disabled_t;   /* keep the translation unit non-empty */
+#endif

@@ -24,6 +24,8 @@
 
 static uint8_t *flash_base;
 static int erase_failures_left;
+static int unlock_attempts;
+static int lock_attempts;
 static int erase_attempts;
 static int program_attempts;
 static int bounds_errors;
@@ -44,6 +46,8 @@ int host_flash_map(void) {
   }
   memset(flash_base, 0xFF, EEPROM_HOST_SIZE);
   erase_failures_left = 0;
+  unlock_attempts = 0;
+  lock_attempts = 0;
   erase_attempts = 0;
   program_attempts = 0;
   bounds_errors = 0;
@@ -51,6 +55,8 @@ int host_flash_map(void) {
 }
 
 void host_flash_set_erase_failures(int n) { erase_failures_left = n; }
+int host_flash_unlock_attempts(void) { return unlock_attempts; }
+int host_flash_lock_attempts(void) { return lock_attempts; }
 int host_flash_erase_attempts(void) { return erase_attempts; }
 int host_flash_program_attempts(void) { return program_attempts; }
 int host_flash_bounds_errors(void) { return bounds_errors; }
@@ -93,5 +99,5 @@ HAL_StatusTypeDef HAL_FLASH_Program(uint32_t TypeProgram, uint32_t Address, uint
   return HAL_OK;
 }
 
-HAL_StatusTypeDef HAL_FLASH_Unlock(void) { return HAL_OK; }
-HAL_StatusTypeDef HAL_FLASH_Lock(void) { return HAL_OK; }
+HAL_StatusTypeDef HAL_FLASH_Unlock(void) { unlock_attempts++; return HAL_OK; }
+HAL_StatusTypeDef HAL_FLASH_Lock(void) { lock_attempts++; return HAL_OK; }

@@ -25,7 +25,7 @@
 #include "defines.h"
 #include "setup.h"
 #include "config.h"
-#include "eeprom.h"
+#include "config_store.h"
 #include "util.h"
 #include "frame_parser.h"
 #include "dma_ring.h"
@@ -192,14 +192,13 @@ LCD_PCF8574_HandleTypeDef lcd;
 
 #ifdef VARIANT_TRANSPOTTER
 uint16_t setDistance;                              // target distance in cm
-uint16_t VirtAddVarTab[NB_OF_VAR] = {1337};       // Virtual address defined by the user: 0xFFFF value is prohibited
-static   uint16_t saveValue       = 0;             // stored in mm
+uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = {1337};       // Virtual address defined by the user: 0xFFFF value is prohibited
 static   uint8_t  saveValue_valid = 0;
 #elif !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
-uint16_t VirtAddVarTab[NB_OF_VAR] = {1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009,
+uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = {1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009,
                                      1010, 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1018};
 #else
-uint16_t VirtAddVarTab[NB_OF_VAR] = {1000};       // Dummy virtual address to avoid warnings
+uint16_t VirtAddVarTab[CONFIG_INSPECTOR_MAX_VARS] = {1000};       // Dummy virtual address to avoid warnings
 #endif
 
 
@@ -378,56 +377,40 @@ void Input_Lim_Init(void) {     // Input Limitations - ! Do NOT touch !
   }
 }
 
-#if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
-  /* Read a 16 bit value from the EEPROM. Returns 1 only if the value was found */
-  static uint8_t eeReadValue(uint16_t virtAddr, uint16_t *value) {
-    *value = 0;
-    return (EE_ReadVariable(VirtAddVarTab[virtAddr], value) == 0);
-  }
-#endif
-
 /* Load the saved configuration. Kept out of Input_Init so the startup code can
  * decide on its own whether the EEPROM result is trustworthy before it enables
- * any command handler. Returns 0 if the EEPROM backend reported an error. */
+ * any command handler. Returns 0 if the read-only store reported an ambiguous
+ * or invalid legacy state; no Flash write, unlock or format is performed. */
 int configLoad(void) {
   int ok = 1;
 
   #if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
-    uint16_t writeCheck = 0, readVal = 0;
-    uint16_t eeStatus = NO_VALID_PAGE;
-    HAL_FLASH_Unlock();
-    eeStatus = EE_Init();            /* EEPROM Init */
-    if (eeStatus == 0 && eeReadValue(0, &writeCheck) && writeCheck == FLASH_WRITE_KEY) {
+    if (!config_store_load()) {
+      #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+        printf("CONFIG_INVALID: EEPROM state=%s\r\n",
+               config_store_status_name(config_store_status()));
+      #endif
+      return 0;
+    }
+    if (config_store_status() == CONFIG_STORE_STATUS_LEGACY_CANDIDATE) {
+      config_usart_snapshot_t snap;
+      if (!config_store_get_usart_snapshot(&snap)) return 0;
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Using the configuration from EEprom\r\n");
       #endif
-
-      if (eeReadValue(1, &readVal)) { rtP_Left.i_max    = rtP_Right.i_max    = (int16_t)readVal; }
-      if (eeReadValue(2, &readVal)) { rtP_Left.n_max    = rtP_Right.n_max    = (int16_t)readVal; }
-      for (uint8_t i=0; i<INPUTS_NR; i++) {
-        uint16_t t1, in1min, in1mid, in1max, t2, in2min, in2mid, in2max;
-        uint8_t okFields = eeReadValue( 3+8*i, &t1)     & eeReadValue( 4+8*i, &in1min) & eeReadValue( 5+8*i, &in1mid) & eeReadValue( 6+8*i, &in1max)
-                   & eeReadValue( 7+8*i, &t2)     & eeReadValue( 8+8*i, &in2min) & eeReadValue( 9+8*i, &in2mid) & eeReadValue(10+8*i, &in2max);
-        /* Accept the stored values only if they are plausible, keep config.h values otherwise */
-        if (okFields && t1 <= 3 && t2 <= 3 &&
-            (int16_t)in1max > (int16_t)in1min && (int16_t)in2max > (int16_t)in2min) {
-          input1[i].typ = (uint8_t)t1;  input1[i].min = (int16_t)in1min;  input1[i].mid = (int16_t)in1mid;  input1[i].max = (int16_t)in1max;
-          input2[i].typ = (uint8_t)t2;  input2[i].min = (int16_t)in2min;  input2[i].mid = (int16_t)in2mid;  input2[i].max = (int16_t)in2max;
-        } else {
-          #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-            printf("Invalid EEprom input limits, using config.h values\r\n");
-          #endif
-        }
-        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-        printf("Limits Input1: TYP:%i MIN:%i MID:%i MAX:%i\r\nLimits Input2: TYP:%i MIN:%i MID:%i MAX:%i\r\n",
-          input1[i].typ, input1[i].min, input1[i].mid, input1[i].max,
-          input2[i].typ, input2[i].min, input2[i].mid, input2[i].max);
-        #endif
+      /* Complete validated snapshot: apply both motors and all channels at once. */
+      rtP_Left.i_max = rtP_Right.i_max = snap.i_max;
+      rtP_Left.n_max = rtP_Right.n_max = snap.n_max;
+      for (uint8_t i=0; i<snap.input_count; i++) {
+        input1[i].typ = snap.input_typ[i][0];
+        input1[i].min = snap.input_min[i][0];
+        input1[i].mid = snap.input_mid[i][0];
+        input1[i].max = snap.input_max[i][0];
+        input2[i].typ = snap.input_typ[i][1];
+        input2[i].min = snap.input_min[i][1];
+        input2[i].mid = snap.input_mid[i][1];
+        input2[i].max = snap.input_max[i][1];
       }
-
-      /* Reject stored motor limits that would lead to division by zero */
-      if (rtP_Left.i_max <= 0) { rtP_Left.i_max = rtP_Right.i_max = (I_MOT_MAX * A2BIT_CONV) << 4; }
-      if (rtP_Left.n_max <= 0) { rtP_Left.n_max = rtP_Right.n_max = N_MOT_MAX << 4; }
     } else {
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Using the configuration from config.h\r\n");
@@ -444,33 +427,38 @@ int configLoad(void) {
         } else {
           input2[i].typ = input2[i].typDef;
         }
-        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+      }
+    }
+    #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+      for (uint8_t i=0; i<INPUTS_NR; i++) {
         printf("Limits Input1: TYP:%i MIN:%i MID:%i MAX:%i\r\nLimits Input2: TYP:%i MIN:%i MID:%i MAX:%i\r\n",
           input1[i].typ, input1[i].min, input1[i].mid, input1[i].max,
           input2[i].typ, input2[i].min, input2[i].mid, input2[i].max);
-        #endif
       }
-    }
-    HAL_FLASH_Lock();
-    if (eeStatus != 0) { ok = 0; }
+    #endif
+    /* USART ARM policy is applied by main through config_store_arm_allowed(). */
   #endif
 
   #ifdef VARIANT_TRANSPOTTER
-    enable = 1;
-
-    uint16_t saveValueRead = 0;
-    HAL_FLASH_Unlock();
-    uint16_t eeStatus = EE_Init();            /* EEPROM Init */
-    if (eeStatus == 0 && EE_ReadVariable(VirtAddVarTab[0], &saveValueRead) == 0) {
-      saveValue = saveValueRead;
+    if (!config_store_load()) {
+      #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+        printf("CONFIG_INVALID: EEPROM state=%s\r\n",
+               config_store_status_name(config_store_status()));
+      #endif
+      return 0;
     }
-    HAL_FLASH_Lock();
-
-    setDistance = saveValue / 10;   // saveValue is stored in mm, setDistance is handled in cm
-    if (setDistance < 20 || setDistance > 260) {
-      setDistance = 100;           // default 1.0 m
+    if (config_store_status() == CONFIG_STORE_STATUS_LEGACY_CANDIDATE) {
+      uint16_t distance_mm = 0;
+      if (!config_store_get_transpotter_distance(&distance_mm)) return 0;
+      setDistance = (uint16_t)(distance_mm / 10u);   // distance_mm is stored in mm, setDistance in cm
+    } else {
+      setDistance = 100;           // no stored calibration: default parameter only
     }
-    if (eeStatus != 0) { ok = 0; }
+    /* Empty or legacy storage is not movement permission; do not set enable=1. */
+  #endif
+
+  #ifdef VARIANT_HOVERBOARD
+    (void)config_store_load();   /* no EEPROM configuration on this variant */
   #endif
 
   return ok;
@@ -2171,44 +2159,20 @@ void sideboardSensors(uint8_t sensors) {
 void saveConfig() {
   #ifdef VARIANT_TRANSPOTTER
     if (saveValue_valid) {
-      HAL_FLASH_Unlock();
-      if (EE_WriteVariable(VirtAddVarTab[0], saveValue) != HAL_OK) {
-        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-          printf("EEPROM write failed\r\n");
-        #endif
-      }
-      HAL_FLASH_Lock();
+      (void)config_store_save_legacy();   /* B3: read-only, explicit rejection */
+      #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+        printf("EEPROM write rejected (read-only B3)\r\n");
+      #endif
     }
   #endif
   #if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
     if (inp_cal_valid || cur_spd_valid) {
+      (void)config_store_save_legacy();   /* B3: read-only, explicit rejection */
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-        printf("Saving configuration to EEprom\r\n");
+        printf("EEPROM write rejected (read-only B3)\r\n");
       #endif
-
-      uint8_t eeOk = 1;
-      HAL_FLASH_Unlock();
-      eeOk &= (EE_WriteVariable(VirtAddVarTab[0] , (uint16_t)FLASH_WRITE_KEY) == HAL_OK);
-      eeOk &= (EE_WriteVariable(VirtAddVarTab[1] , (uint16_t)rtP_Left.i_max)   == HAL_OK);
-      eeOk &= (EE_WriteVariable(VirtAddVarTab[2] , (uint16_t)rtP_Left.n_max)   == HAL_OK);
-      for (uint8_t i=0; i<INPUTS_NR; i++) {
-        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 3+8*i] , (uint16_t)input1[i].typ) == HAL_OK);
-        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 4+8*i] , (uint16_t)input1[i].min) == HAL_OK);
-        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 5+8*i] , (uint16_t)input1[i].mid) == HAL_OK);
-        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 6+8*i] , (uint16_t)input1[i].max) == HAL_OK);
-        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 7+8*i] , (uint16_t)input2[i].typ) == HAL_OK);
-        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 8+8*i] , (uint16_t)input2[i].min) == HAL_OK);
-        eeOk &= (EE_WriteVariable(VirtAddVarTab[ 9+8*i] , (uint16_t)input2[i].mid) == HAL_OK);
-        eeOk &= (EE_WriteVariable(VirtAddVarTab[10+8*i] , (uint16_t)input2[i].max) == HAL_OK);
-      }
-      HAL_FLASH_Lock();
-      if (!eeOk) {
-        #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-          printf("EEPROM write failed\r\n");
-        #endif
-      }
     }
-  #endif 
+  #endif
 }
 
 
@@ -2336,8 +2300,7 @@ void poweroffPressCheck(void) {
             setDistance = 50;
           }
           beepShort(setDistance / 25);
-          saveValue = setDistance * 10;        // store in mm
-          saveValue_valid = 1;
+          saveValue_valid = 1;                 // B3: persistence is rejected at poweroff
           tpState = TP_IDLE;
           buttonInhibit = 0;
         }
