@@ -60,6 +60,25 @@ static bool write_bytes(const char *path, const void *data, size_t length) {
 
 static bool write_text(const char *path, const char *text) { return write_bytes(path, text, strlen(text)); }
 
+static const char *action_name(uint32_t action) {
+  if (action <= 5) {
+    return "normal";
+  }
+  if (action <= 7) {
+    return "power_cut";
+  }
+  if (action == 8) {
+    return "read_error";
+  }
+  if (action == 9) {
+    return "corruption";
+  }
+  if (action == 10) {
+    return "service_failure";
+  }
+  return "double_fault";
+}
+
 /* Saves the full reproduction of a violation: the exact bytes and metadata,
  * never a retry. */
 static bool capture_counterexample(const char *dir, const counterexample_t *ce, const flash_image_t *input,
@@ -84,6 +103,18 @@ static bool capture_counterexample(const char *dir, const counterexample_t *ce, 
   return ok;
 }
 
+/* Campaign-local violation path: keeps the counterexample metadata, the three
+ * snapshots and the trace together. Returns true when all artifacts were
+ * written. The campaign stops the seed, it never retries. */
+static bool campaign_capture(int seed, int step, const char *action, uint32_t expected, uint32_t actual,
+                             const flash_image_t *input, const flash_image_t *interrupted,
+                             const flash_image_t *recovered, const char *trace) {
+  CAMPAIGN_MKDIR("test/boot_journal/build/t6-counterexample");
+  counterexample_t ce = {seed, step, action, expected, actual};
+  return capture_counterexample("test/boot_journal/build/t6-counterexample", &ce, input, interrupted, recovered,
+                                trace);
+}
+
 static void test_counterexample_capture(void) {
   const char *dir = "test/boot_journal/build/t6-counterexample";
   CAMPAIGN_MKDIR(dir);
@@ -93,8 +124,9 @@ static void test_counterexample_capture(void) {
   memset(&input, 0x11, sizeof(input));
   memset(&interrupted, 0x22, sizeof(interrupted));
   memset(&recovered, 0x33, sizeof(recovered));
-  counterexample_t ce = {7, 13, "power_cut", 42u, 43u};
-  CHECK(capture_counterexample(dir, &ce, &input, &interrupted, &recovered, "{\"step\":13}\n"));
+  /* Through the campaign-local path, exactly as a real violation would. */
+  CHECK(campaign_capture(7, 13, "power_cut", 42u, 43u, &input, &interrupted, &recovered,
+                         "{\"step\":13}\n"));
 
   char path[256];
   snprintf(path, sizeof(path), "%s/expected.json", dir);
@@ -183,15 +215,41 @@ static void test_campaign_sequences(void) {
         flash_inject_io_error(&g_flash, FLASH_OP_READ, rpage, roffset, 1);
       }
 
+      flash_image_t input;
+      memcpy(&input, &g_image, sizeof(input));
       boot_alloc_t out;
       boot_journal_allocate_once(&j, &out);
       flash_save_image(&g_flash, &g_image);
+      flash_image_t interrupted;
+      memcpy(&interrupted, &g_image, sizeof(interrupted));
 
+      bool violation = false;
       if (out.valid) {
         consecutive_lockouts = 0;
         CHECK(out.counter > last);
+        violation = !(out.counter > last);
         for (int i = 0; i < history; i++) {
           CHECK(published[i] != out.counter);
+          if (published[i] == out.counter) {
+            violation = true;
+          }
+        }
+        if (violation) {
+          /* Capture the full reproduction and stop this seed: no retry. */
+          boot_journal_t rctx;
+          new_context(&rctx, true);
+          boot_alloc_t rout;
+          boot_journal_allocate_once(&rctx, &rout);
+          flash_image_t recovered;
+          flash_save_image(&g_flash, &recovered);
+          char trace[256];
+          snprintf(trace, sizeof(trace),
+                   "{\"seed\":%d,\"step\":%d,\"action\":\"%s\",\"expected_gt\":%u,\"actual\":%u,"
+                   "\"recovery\":%u,\"recovery_valid\":%d}\n",
+                   seed, step, action_name(action), last, out.counter, rout.counter, (int)rout.valid);
+          CHECK(campaign_capture(seed, step, action_name(action), last + 1u, out.counter, &input,
+                                 &interrupted, &recovered, trace));
+          break;
         }
         if (history < (int)(sizeof(published) / sizeof(published[0]))) {
           published[history++] = out.counter;
