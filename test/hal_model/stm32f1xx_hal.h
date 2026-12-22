@@ -61,6 +61,81 @@ typedef struct {
   uint32_t CRL, CRH, IDR, ODR, BSRR, BRR, LCKR;
 } GPIO_TypeDef;
 
+typedef struct {
+  uint32_t CFGR;
+} RCC_TypeDef;
+
+typedef struct {
+  uint32_t ACR;
+} FLASH_TypeDef;
+
+typedef struct {
+  uint32_t KR, PR, RLR, SR;
+} IWDG_TypeDef;
+
+typedef struct {
+  uint32_t CR, CSR;
+} PWR_TypeDef;
+
+typedef struct {
+  uint32_t IDCODE;
+} DBGMCU_TypeDef;
+
+typedef struct {
+  uint32_t CTRL, LOAD, VAL, CALIB;
+} SysTick_TypeDef;
+
+extern RCC_TypeDef host_rcc;
+extern FLASH_TypeDef host_flash;
+extern IWDG_TypeDef host_iwdg;
+extern PWR_TypeDef host_pwr;
+extern DBGMCU_TypeDef host_dbgmcu;
+extern SysTick_TypeDef host_systick;
+extern uint32_t SystemCoreClock;
+
+#define RCC     (&host_rcc)
+#define FLASH   (&host_flash)
+#define IWDG    (&host_iwdg)
+#define PWR     (&host_pwr)
+#define DBGMCU  (&host_dbgmcu)
+#define SysTick (&host_systick)
+
+#define RCC_CFGR_SWS       0x0000000Cu
+#define RCC_CFGR_SWS_PLL   0x00000008u
+#define RCC_CFGR_PLLSRC    0x00010000u
+#define RCC_CFGR_PLLMULL   0x003C0000u
+#define RCC_CFGR_HPRE      0x000000F0u
+#define RCC_CFGR_HPRE_DIV1 0x00000000u
+#define RCC_CFGR_PPRE1     0x00000700u
+#define RCC_CFGR_PPRE1_DIV2 0x00000400u
+#define RCC_CFGR_PPRE2     0x00003800u
+#define RCC_CFGR_PPRE2_DIV1 0x00000000u
+
+#define RCC_PLLSOURCE_HSI_DIV2 0x00000000u
+
+#define FLASH_ACR_LATENCY   0x00000007u
+#define FLASH_ACR_LATENCY_2 0x00000002u
+
+#define IWDG_SR_PVU 0x00000001u
+#define IWDG_SR_RVU 0x00000002u
+
+#define PWR_CR_PLS     0x000000E0u
+#define PWR_CR_PVDE    0x00000010u
+#define PWR_PVDLEVEL_7 0x000000E0u
+#define PWR_FLAG_PVDO  0x00000002u
+
+#define SysTick_CTRL_ENABLE_Msk    0x00000001u
+#define SysTick_CTRL_CLKSOURCE_Msk 0x00000004u
+
+#define SET_BIT(REG, BIT) ((REG) |= (BIT))
+#define MODIFY_REG(REG, CLEARMASK, SETMASK) ((REG) = (((REG) & ~(CLEARMASK)) | (SETMASK)))
+#define __NOP() do { } while (0)
+#define __HAL_RCC_PWR_CLK_ENABLE() do { } while (0)
+#define __HAL_RCC_GET_SYSCLK_SOURCE() (host_rcc.CFGR & RCC_CFGR_SWS)
+
+uint32_t HAL_RCC_GetSysClockFreq(void);
+uint32_t HAL_RCC_GetPCLK2Freq(void);
+
 extern TIM_TypeDef  host_tim1, host_tim8;
 extern ADC_TypeDef  host_adc1, host_adc2;
 extern GPIO_TypeDef host_gpioa, host_gpiob, host_gpioc;
@@ -107,6 +182,9 @@ extern DMA_Channel_TypeDef host_dma1_ch1, host_dma1_ch2, host_dma1_ch3,
 #define GPIO_PIN_13 ((uint16_t)0x2000)
 #define GPIO_PIN_14 ((uint16_t)0x4000)
 #define GPIO_PIN_15 ((uint16_t)0x8000)
+
+#define GPIO_PIN_RESET 0u
+#define GPIO_PIN_SET   1u
 
 #define GPIO_MODE_INPUT    0x00000000u
 #define GPIO_MODE_OUTPUT_PP 0x00000001u
@@ -172,6 +250,7 @@ typedef struct {
 #define TIM_AUTOMATICOUTPUT_ENABLE  0x00001000u
 
 #define TIM_BDTR_MOE 0x00008000u
+#define TIM_BDTR_AOE 0x00001000u
 #define TIM_CR1_CEN  0x00000001u
 #define TIM_CCER_CC1E 0x00000001u
 #define TIM_CCER_CC1NE 0x00000004u
@@ -425,6 +504,8 @@ typedef enum {
 /* ------------------------------------------------------------------ */
 HAL_StatusTypeDef HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init);
 void HAL_GPIO_DeInit(GPIO_TypeDef *GPIOx, uint32_t GPIO_Pin);
+void HAL_GPIO_WritePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin, uint32_t PinState);
+void HAL_GPIO_TogglePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin);
 void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t SubPriority);
 void HAL_NVIC_EnableIRQ(IRQn_Type IRQn);
 void HAL_NVIC_DisableIRQ(IRQn_Type IRQn);

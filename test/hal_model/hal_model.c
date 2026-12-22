@@ -15,6 +15,13 @@ I2C_TypeDef  host_i2c2;
 DMA_Channel_TypeDef host_dma1_ch1, host_dma1_ch2, host_dma1_ch3,
                     host_dma1_ch4, host_dma1_ch5, host_dma1_ch6,
                     host_dma1_ch7;
+RCC_TypeDef host_rcc;
+FLASH_TypeDef host_flash;
+IWDG_TypeDef host_iwdg;
+PWR_TypeDef host_pwr;
+DBGMCU_TypeDef host_dbgmcu;
+SysTick_TypeDef host_systick;
+uint32_t SystemCoreClock = 64000000u;
 
 #define MAX_FRONTS 64
 typedef struct {
@@ -52,6 +59,13 @@ void model_reset(void) {
   memset(&host_dma1_ch5, 0, sizeof(host_dma1_ch5));
   memset(&host_dma1_ch6, 0, sizeof(host_dma1_ch6));
   memset(&host_dma1_ch7, 0, sizeof(host_dma1_ch7));
+  memset(&host_rcc, 0, sizeof(host_rcc));
+  memset(&host_flash, 0, sizeof(host_flash));
+  memset(&host_iwdg, 0, sizeof(host_iwdg));
+  memset(&host_pwr, 0, sizeof(host_pwr));
+  memset(&host_dbgmcu, 0, sizeof(host_dbgmcu));
+  memset(&host_systick, 0, sizeof(host_systick));
+  SystemCoreClock = 64000000u;
   memset(fronts, 0, sizeof(fronts));
   frontCount = 0;
   authorizedOutputs = 0;
@@ -166,6 +180,25 @@ HAL_StatusTypeDef HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init
 }
 
 void HAL_GPIO_DeInit(GPIO_TypeDef *GPIOx, uint32_t GPIO_Pin) { (void)GPIOx; (void)GPIO_Pin; }
+
+void HAL_GPIO_WritePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin, uint32_t PinState) {
+  if (PinState) GPIOx->ODR |= GPIO_Pin;
+  else          GPIOx->ODR &= ~GPIO_Pin;
+}
+
+void HAL_GPIO_TogglePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin) {
+  GPIOx->ODR ^= GPIO_Pin;
+}
+
+/* The clock model derives the bus frequencies from the configured registers
+ * and the model SystemCoreClock, like the real HAL does from RCC. */
+uint32_t HAL_RCC_GetSysClockFreq(void) { return SystemCoreClock; }
+
+uint32_t HAL_RCC_GetPCLK2Freq(void) {
+  uint32_t ppre2 = host_rcc.CFGR & RCC_CFGR_PPRE2;
+  if (ppre2 == RCC_CFGR_PPRE2_DIV1) return SystemCoreClock;
+  return SystemCoreClock / 2u;
+}
 void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t SubPriority) { (void)IRQn; (void)PreemptPriority; (void)SubPriority; }
 void HAL_NVIC_EnableIRQ(IRQn_Type IRQn) { (void)IRQn; }
 void HAL_NVIC_DisableIRQ(IRQn_Type IRQn) { (void)IRQn; }

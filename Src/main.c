@@ -424,7 +424,7 @@ int main(void) {
   HAL_NVIC_SetPriority(SysTick_IRQn, 0, 0);
 
   SystemClock_Config();
-  if (!board_startup_clock_verify()) {
+  if (!board_startup_clock_verify() || !board_startup_systick_verify()) {
     board_startup_fail(BOARD_DIAG_CLOCK_INIT);
   }
 
@@ -438,6 +438,12 @@ int main(void) {
    * configuration is verified by readback before anything else runs. */
   if (MX_IWDG_Init() != HAL_OK || !board_startup_watchdog_verify()) {
     board_startup_fail(BOARD_DIAG_WATCHDOG_INIT);
+  }
+  if (!board_startup_profile_verify()) {
+    board_startup_fail(BOARD_DIAG_PROFILE_MISMATCH);
+  }
+  if (!board_startup_power_verify()) {
+    board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
   }
 
   HAL_Delay(STARTUP_DELAY_MS); // Wait to prevent spurious power-on when MCU is briefly back-powered (e.g. via UART). If the supply disappears, the MCU will simply lose power and not latch on.

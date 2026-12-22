@@ -59,7 +59,9 @@ int board_startup_clock_verify(void) {
   /* Full readback of what SystemClock_Config claims to set. */
   uint32_t cfgr = RCC->CFGR;
   if ((cfgr & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) return 0;
-  if ((cfgr & RCC_CFGR_PLLSRC) == 0) return 0;                       /* HSI/2 */
+  /* SystemClock_Config selects RCC_PLLSOURCE_HSI_DIV2, i.e. PLLSRC = 0.
+   * A set PLLSRC means HSE was selected, which this profile does not use. */
+  if ((cfgr & RCC_CFGR_PLLSRC) != (RCC_PLLSOURCE_HSI_DIV2 & RCC_CFGR_PLLSRC)) return 0;
   if ((((cfgr & RCC_CFGR_PLLMULL) >> 18) + 2u) != 16u) return 0;     /* x16 */
   if ((cfgr & RCC_CFGR_HPRE)  != RCC_CFGR_HPRE_DIV1) return 0;
   if ((cfgr & RCC_CFGR_PPRE1) != RCC_CFGR_PPRE1_DIV2) return 0;
@@ -81,6 +83,53 @@ int board_startup_watchdog_verify(void) {
 #else
   (void)p;
   return 0;   /* FWDGT verification not implemented for this profile */
+#endif
+}
+
+int board_startup_systick_verify(void) {
+  /* HAL_Delay below depends on SysTick; verify it instead of trusting it. */
+  if ((SysTick->CTRL & SysTick_CTRL_ENABLE_Msk) == 0) return 0;
+  if ((SysTick->CTRL & SysTick_CTRL_CLKSOURCE_Msk) == 0) return 0;  /* must be HCLK */
+  if (SysTick->LOAD != (SystemCoreClock / 1000u - 1u)) return 0;   /* 1 ms */
+  return 1;
+}
+
+int board_startup_profile_verify(void) {
+  const board_profile_t *p = board_profile_get();
+#if defined(BOARD_PROFILE_USART_ST_RC)
+  /* STM32F103 high-density family. RC/RD/RE share it, the Flash size below
+   * distinguishes them; RAM size is not readable and is taken from the
+   * density-defined profile value. */
+  if ((DBGMCU->IDCODE & 0xFFFu) != 0x414u) return 0;
+
+  board_observed_t o = {0};
+  o.flash_kib       = (uint32_t)(*(volatile uint16_t *)0x1FFFF7E0u);
+  o.ram_kib         = p->ram_kib;
+  o.app_limit_bytes = p->app_limit_bytes;
+  o.eeprom_page0    = p->eeprom_page0;
+  o.eeprom_page1    = p->eeprom_page1;
+  o.journal_base    = p->journal_base;
+  o.journal_end     = p->journal_end;
+  return board_profile_check_memory(p, &o) == BOARD_CHECK_OK;
+#else
+  (void)p;
+  return 0;   /* GD device identity check not implemented for this profile */
+#endif
+}
+
+int board_startup_power_verify(void) {
+#if defined(BOARD_PROFILE_USART_ST_RC)
+  /* PVD level 111: rising threshold ~3.00 V max, falling ~2.66 V min
+   * (STM32F103 datasheet). Above the threshold PVDO is 0. */
+  __HAL_RCC_PWR_CLK_ENABLE();
+  MODIFY_REG(PWR->CR, PWR_CR_PLS, PWR_PVDLEVEL_7);
+  SET_BIT(PWR->CR, PWR_CR_PVDE);
+  busy_wait(2000u);                                  /* detector settling */
+  if ((PWR->CR & PWR_CR_PVDE) == 0) return 0;         /* readback */
+  if ((PWR->CSR & PWR_FLAG_PVDO) != 0) return 0;       /* supply below threshold */
+  return 1;
+#else
+  return 0;   /* LVD qualification not implemented for this profile */
 #endif
 }
 

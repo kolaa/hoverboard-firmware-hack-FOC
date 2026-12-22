@@ -32,7 +32,11 @@ $tests = @(
      Test = "test/board_profile_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_GD_RE") },
   @{ Name = "board_safety";    Src = @("Src/board_safety.c");
-     Test = "test/board_safety_test.c" }
+     Test = "test/board_safety_test.c" },
+  @{ Name = "startup_clock";   Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
+     Test = "test/startup_clock_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") }
 )
 
 $failed = 0
