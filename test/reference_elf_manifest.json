@@ -81,5 +81,19 @@
       "bin_sha256": "0DC0C463926608BB8E181F43B8AE37C65E8D7BB434AB0053C8CB676C1A76540A",
       "bin_bytes": 28972
     }
-  ]
+  ],
+  "b1_profile_targets": {
+    "recorded_at": "2026-12-22",
+    "USART_ST_RC": {
+      "status": "built",
+      "elf_sha256": "BFBDDCDAE050BE316D0EDF7E4675E93E404223775C0A2C78F5337B1294FD84A7",
+      "elf_bytes": 472120,
+      "bin_sha256": "C5C12DEA70E6234B4542093139F340E7F1554FA44653FE1A12066F1DD53DEFCF",
+      "bin_bytes": 30152
+    },
+    "USART_GD_RE": {
+      "status": "INCOMPLETE",
+      "reason": "GD32F10x vendor firmware package and GD32F103RE board definition are not available in this tree or the local PlatformIO install; the target intentionally stops with a profile error instead of building the STM32F1xx HAL for a GD32."
+    }
+  }
 }
