@@ -24,6 +24,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CC="${CC:-gcc}"
 MODE="${1:-quick}"
 OUT="$ROOT/test/boot_journal/build"
+REV="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
 INC=(-I "$ROOT/test/boot_journal" -I "$ROOT/test/boot_journal/core")
 SRC=(
@@ -167,9 +168,13 @@ case "$MODE" in
     build_and_run Campaign
     ;;
   full)
+    export BOOT_FULL_DIR=o2
+    export BOOT_FULL_BUILD_ID="$REV:o2"
     build_and_run Full
     ;;
   full-all)
+    export BOOT_FULL_DIR=o2
+    export BOOT_FULL_BUILD_ID="$REV:o2"
     n="${FULL_SEGMENTS:-64}"
     "$CC" -std=c11 -O2 -Wall -Wextra -Werror "${INC[@]}" "${SRC[@]}" -o "$OUT/runner_full_seg" || exit 1
     for ((i = 0; i < n; i++)); do
@@ -193,6 +198,8 @@ case "$MODE" in
     exit "$rc"
     ;;
   sanitize-full)
+    export BOOT_FULL_DIR=san
+    export BOOT_FULL_BUILD_ID="$REV:san:asan+ubsan"
     check_sanitizers || exit $?
     build_sanitized || exit 1
     run_sanitized_full

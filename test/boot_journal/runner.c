@@ -20,6 +20,7 @@ int test_record_run(void);
 int test_recovery_run(void);
 int test_powercut_run(void);
 int test_campaign_run(void);
+int test_replay_main(int argc, char **argv);
 int test_full_main(int argc, char **argv);
 
 int test_failures = 0;
@@ -35,6 +36,8 @@ int main(int argc, char **argv) {
   } else if (strcmp(profile, "Full") == 0) {
     g_exhaustive = true;
     full = true;
+  } else if (strcmp(profile, "Replay") == 0) {
+    return test_replay_main(argc - 2, argv + 2);
   } else {
     printf("profile '%s' is not implemented (Quick, Campaign, Full)\n", profile);
     return 2;

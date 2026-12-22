@@ -11,9 +11,18 @@
  * manifest hash, no mismatches and the exact expected number of experiences.
  * INCOMPLETE is never reported as PASS.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+#include <direct.h>
+#define FULL_MKDIR(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define FULL_MKDIR(p) mkdir(p, 0755)
+#endif
 
 #include "boot_journal.h"
 #include "fixtures.h"
@@ -140,8 +149,21 @@ static uint32_t outcome_count(uint16_t target) {
   return 1u << __builtin_popcount((unsigned)(~target & 0xFFFFu));
 }
 
+static const char *full_dir_tag(void) {
+  const char *dir = getenv("BOOT_FULL_DIR");
+  return (dir != NULL && dir[0] != 0) ? dir : "o2";
+}
+
+static const char *full_build_id(void) {
+  const char *id = getenv("BOOT_FULL_BUILD_ID");
+  return (id != NULL && id[0] != 0) ? id : "local";
+}
+
 static uint32_t manifest_hash(const full_fixture_t *m, int count, uint32_t total) {
   uint32_t h = 2166136261u;
+  for (const char *p = full_build_id(); *p; p++) {
+    h = (h ^ (uint8_t)*p) * 16777619u;
+  }
   for (int i = 0; i < count; i++) {
     for (const char *p = m[i].name; *p; p++) {
       h = (h ^ (uint8_t)*p) * 16777619u;
@@ -215,6 +237,22 @@ static bool all_ff(const uint8_t *data, int length) {
   return true;
 }
 
+static uint32_t raw_u32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Independent check of the documented priority: a header that is not fully
+ * written can already carry a mismatching installation or UID checksum. */
+static bool header_binding_error(const uint8_t *page) {
+  if (page[0] != 'B' || page[1] != '1' || page[2] != '2' || page[3] != 'H') {
+    return false;
+  }
+  if (raw_u32(page + 4) != FIXTURE_BINDING.installation_id) {
+    return true;
+  }
+  return raw_u32(page + 20) != oracle_crc32(FIXTURE_BINDING.uid, 12);
+}
+
 typedef struct {
   uint32_t experiences;
   uint32_t ok;
@@ -239,6 +277,7 @@ static void run_experience(const flash_image_t *pre, const full_fixture_t *fixtu
   int slot = op->offset / BOOT_SLOT_SIZE;
   bool expect_ok;
   uint32_t expected_counter = 0;
+  boot_reason_t expected_reason = BOOT_REASON_NONE;
   if (slot == 0) {
     oracle_header_t h0 = oracle_read_header(g_flash.pages[bank * 2], &FIXTURE_BINDING);
     oracle_header_t h1 = oracle_read_header(g_flash.pages[bank * 2 + 1], &FIXTURE_BINDING);
@@ -246,6 +285,18 @@ static void run_experience(const flash_image_t *pre, const full_fixture_t *fixtu
     bool both_v = h0.state == ORACLE_HEADER_V && h1.state == ORACLE_HEADER_V;
     expect_ok = both_e || both_v;
     expected_counter = fixture->next_number;
+    if (!expect_ok) {
+      bool half = (h0.state == ORACLE_HEADER_E && h1.state == ORACLE_HEADER_V) ||
+                  (h0.state == ORACLE_HEADER_V && h1.state == ORACLE_HEADER_E);
+      if (half) {
+        expected_reason = BOOT_REASON_AMBIGUOUS_TRANSFER;
+      } else if (header_binding_error(g_flash.pages[bank * 2]) ||
+                 header_binding_error(g_flash.pages[bank * 2 + 1])) {
+        expected_reason = BOOT_REASON_WRONG_BINDING;
+      } else {
+        expected_reason = BOOT_REASON_BAD_HEADER;
+      }
+    }
   } else {
     bool erased = all_ff(g_flash.pages[bank * 2] + slot * BOOT_SLOT_SIZE, BOOT_SLOT_SIZE) &&
                   all_ff(g_flash.pages[bank * 2 + 1] + slot * BOOT_SLOT_SIZE, BOOT_SLOT_SIZE);
@@ -254,6 +305,7 @@ static void run_experience(const flash_image_t *pre, const full_fixture_t *fixtu
       expected_counter = fixture->next_number;
     } else if (fixture->exhausted_after_consume) {
       expect_ok = false;
+      expected_reason = BOOT_REASON_COUNTER_EXHAUSTED;
     } else {
       expect_ok = true;
       expected_counter = fixture->next_number + 1;
@@ -262,6 +314,8 @@ static void run_experience(const flash_image_t *pre, const full_fixture_t *fixtu
 
   boot_journal_t ctx;
   full_restart(&ctx);
+  unsigned programs_before = g_flash.op_count[FLASH_OP_PROGRAM16];
+  unsigned erases_before = g_flash.op_count[FLASH_OP_ERASE];
   boot_alloc_t r = full_allocate(&ctx);
   stats->experiences++;
   if (expect_ok) {
@@ -273,11 +327,15 @@ static void run_experience(const flash_image_t *pre, const full_fixture_t *fixtu
       stats->mismatches++;
     }
   } else {
-    if (!r.valid) {
+    bool no_writes = g_flash.op_count[FLASH_OP_PROGRAM16] == programs_before &&
+                     g_flash.op_count[FLASH_OP_ERASE] == erases_before;
+    if (r.status == BOOT_STATUS_LOCKOUT && r.reason == expected_reason && !r.valid && r.counter == 0 &&
+        r.boot_id == 0 && no_writes) {
       stats->lockout++;
     } else {
-      printf("MISMATCH fixture=%s page=%d offset=%d observed=%04x: expected lockout, got %u\n",
-             fixture->name, op->page, op->offset, observed, r.counter);
+      printf("MISMATCH fixture=%s page=%d offset=%d observed=%04x: expected lockout %d, got status=%d reason=%d counter=%u writes=%d\n",
+             fixture->name, op->page, op->offset, observed, (int)expected_reason, (int)r.status,
+             (int)r.reason, r.counter, no_writes ? 0 : 1);
       stats->mismatches++;
     }
   }
@@ -302,8 +360,13 @@ static bool replay_to(const full_fixture_t *fixture, int op_index) {
   return true;
 }
 
+static void segment_dir(char *out, size_t size) {
+  snprintf(out, size, "test/boot_journal/build/full_%s", full_dir_tag());
+  FULL_MKDIR(out);
+}
+
 static void segment_path(char *out, size_t size, int index, int segments) {
-  snprintf(out, size, "test/boot_journal/build/full_segment_%d_of_%d.json", index, segments);
+  snprintf(out, size, "test/boot_journal/build/full_%s/segment_%d_of_%d.json", full_dir_tag(), index, segments);
 }
 
 static int run_segment(int index, int segments) {
@@ -369,18 +432,61 @@ static int run_segment(int index, int segments) {
   }
 
   char path[256];
+  segment_dir(path, sizeof(path));
   segment_path(path, sizeof(path), index, segments);
   FILE *file = fopen(path, "wb");
   if (file == NULL) {
     printf("cannot write %s\n", path);
     return 2;
   }
-  fprintf(file, "manifest_hash=%08X\nsegment=%d\nsegments=%d\nstart=%u\nend=%u\nexperiences=%u\nok=%u\nlockout=%u\nmismatches=%u\n",
-          hash, index, segments, start, end, stats.experiences, stats.ok, stats.lockout, stats.mismatches);
+  fprintf(file,
+          "manifest_hash=%08X\nbuild=%s\nsegment=%d\nsegments=%d\nstart=%u\nend=%u\nexperiences=%u\nok=%u\nlockout=%u\nmismatches=%u\n",
+          hash, full_build_id(), index, segments, start, end, stats.experiences, stats.ok, stats.lockout,
+          stats.mismatches);
   fclose(file);
   printf("segment %d/%d: [%u,%u) experiences=%u ok=%u lockout=%u mismatches=%u\n", index, segments, start,
          end, stats.experiences, stats.ok, stats.lockout, stats.mismatches);
   return stats.mismatches == 0 ? 0 : 1;
+}
+
+static bool parse_u32(const char *text, uint32_t *out) {
+  if (text == NULL || *text == 0) {
+    return false;
+  }
+  errno = 0;
+  char *end = NULL;
+  unsigned long value = strtoul(text, &end, 10);
+  if (errno != 0 || end == text || value > 0xFFFFFFFFul) {
+    return false;
+  }
+  while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') {
+    end++;
+  }
+  if (*end != 0) {
+    return false;
+  }
+  *out = (uint32_t)value;
+  return true;
+}
+
+static bool parse_hex32(const char *text, uint32_t *out) {
+  if (text == NULL || *text == 0) {
+    return false;
+  }
+  errno = 0;
+  char *end = NULL;
+  unsigned long value = strtoul(text, &end, 16);
+  if (errno != 0 || end == text || value > 0xFFFFFFFFul) {
+    return false;
+  }
+  while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') {
+    end++;
+  }
+  if (*end != 0) {
+    return false;
+  }
+  *out = (uint32_t)value;
+  return true;
 }
 
 static int aggregate(int segments) {
@@ -405,29 +511,98 @@ static int aggregate(int segments) {
     }
     char line[256];
     uint32_t file_hash = 0;
-    int seg = -1;
-    int segs = 0;
+    uint32_t seg = 0;
+    uint32_t segs = 0;
     uint32_t start = 0;
     uint32_t end = 0;
     uint32_t exp = 0;
     uint32_t ok = 0;
     uint32_t lockout = 0;
     uint32_t mismatches = 0;
+    char build[128] = {0};
+    bool seen_hash = false;
+    bool seen_build = false;
+    bool seen_seg = false;
+    bool seen_segs = false;
+    bool seen_start = false;
+    bool seen_end = false;
+    bool seen_exp = false;
+    bool seen_ok = false;
+    bool seen_lockout = false;
+    bool seen_mismatches = false;
+    bool bad = false;
     while (fgets(line, sizeof(line), file) != NULL) {
-      sscanf(line, "manifest_hash=%X", &file_hash);
-      sscanf(line, "segment=%d", &seg);
-      sscanf(line, "segments=%d", &segs);
-      sscanf(line, "start=%u", &start);
-      sscanf(line, "end=%u", &end);
-      sscanf(line, "experiences=%u", &exp);
-      sscanf(line, "ok=%u", &ok);
-      sscanf(line, "lockout=%u", &lockout);
-      sscanf(line, "mismatches=%u", &mismatches);
+      char *eq = strchr(line, '=');
+      if (eq == NULL) {
+        continue;
+      }
+      *eq = 0;
+      const char *key = line;
+      const char *value = eq + 1;
+      if (strcmp(key, "manifest_hash") == 0) {
+        bad |= seen_hash;
+        seen_hash = true;
+        bad |= !parse_hex32(value, &file_hash);
+      } else if (strcmp(key, "build") == 0) {
+        bad |= seen_build;
+        seen_build = true;
+        snprintf(build, sizeof(build), "%s", value);
+        char *nl = strpbrk(build, "\r\n");
+        if (nl != NULL) {
+          *nl = 0;
+        }
+      } else if (strcmp(key, "segment") == 0) {
+        bad |= seen_seg;
+        seen_seg = true;
+        bad |= !parse_u32(value, &seg);
+      } else if (strcmp(key, "segments") == 0) {
+        bad |= seen_segs;
+        seen_segs = true;
+        bad |= !parse_u32(value, &segs);
+      } else if (strcmp(key, "start") == 0) {
+        bad |= seen_start;
+        seen_start = true;
+        bad |= !parse_u32(value, &start);
+      } else if (strcmp(key, "end") == 0) {
+        bad |= seen_end;
+        seen_end = true;
+        bad |= !parse_u32(value, &end);
+      } else if (strcmp(key, "experiences") == 0) {
+        bad |= seen_exp;
+        seen_exp = true;
+        bad |= !parse_u32(value, &exp);
+      } else if (strcmp(key, "ok") == 0) {
+        bad |= seen_ok;
+        seen_ok = true;
+        bad |= !parse_u32(value, &ok);
+      } else if (strcmp(key, "lockout") == 0) {
+        bad |= seen_lockout;
+        seen_lockout = true;
+        bad |= !parse_u32(value, &lockout);
+      } else if (strcmp(key, "mismatches") == 0) {
+        bad |= seen_mismatches;
+        seen_mismatches = true;
+        bad |= !parse_u32(value, &mismatches);
+      }
     }
     fclose(file);
-    if (file_hash != hash || seg != i || segs != segments || start != next || mismatches != 0) {
-      printf("INCOMPLETE: segment %d is inconsistent (hash %08X vs %08X, start %u vs %u, mismatches %u)\n", i,
-             file_hash, hash, start, next, mismatches);
+
+    if (bad || !seen_hash || !seen_build || !seen_seg || !seen_segs || !seen_start || !seen_end ||
+        !seen_exp || !seen_ok || !seen_lockout || !seen_mismatches) {
+      printf("INCOMPLETE: segment %d is missing or has duplicate/malformed mandatory fields\n", i);
+      return 3;
+    }
+    uint32_t want_start = (uint32_t)(((uint64_t)total * (uint64_t)i) / (uint64_t)segments);
+    uint32_t want_end = (uint32_t)(((uint64_t)total * (uint64_t)(i + 1)) / (uint64_t)segments);
+    if (file_hash != hash || strcmp(build, full_build_id()) != 0 || seg != (uint32_t)i ||
+        segs != (uint32_t)segments || start != next || start != want_start || end != want_end) {
+      printf("INCOMPLETE: segment %d is inconsistent (hash %08X vs %08X, build '%s' vs '%s', range [%u,%u) vs [%u,%u))\n",
+             i, file_hash, hash, build, full_build_id(), start, end, want_start, want_end);
+      return 3;
+    }
+    if (exp != end - start || ok + lockout != exp || mismatches != 0) {
+      printf("INCOMPLETE: segment %d counts are inconsistent (experiences=%u ok=%u lockout=%u mismatches=%u)\n",
+             i, exp, ok, lockout, mismatches);
       return 3;
     }
     next = end;
@@ -435,7 +610,7 @@ static int aggregate(int segments) {
     ok_total += ok;
     lockout_total += lockout;
   }
-  if (next != total || experiences != total) {
+  if (next != total || experiences != total || ok_total + lockout_total != total) {
     printf("INCOMPLETE: covered %u experiences ending at %u, manifest is %u\n", experiences, next, total);
     return 3;
   }
