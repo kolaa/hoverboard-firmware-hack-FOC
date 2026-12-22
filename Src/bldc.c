@@ -28,6 +28,8 @@
 #include "config.h"
 #include "util.h"
 #include "board_safety.h"
+#include "board_startup.h"
+#include "power_output_runtime.h"
 
 // Matlab includes and defines - from auto-code generation
 // ###############################################################################
@@ -58,6 +60,11 @@ volatile int pwml = 0;
 volatile int pwmr = 0;
 
 extern volatile adc_buf_t adc_buffer;
+extern uint8_t timeoutFlgADC;
+extern uint8_t timeoutFlgSerial;
+extern uint8_t timeoutFlgGen;
+extern volatile uint16_t consecutiveNeutralFrames;
+extern volatile uint32_t lastValidCommandTick;
 
 uint8_t buzzerFreq          = 0;
 uint8_t buzzerPattern       = 0;
@@ -137,6 +144,7 @@ void DMA1_Channel1_IRQHandler(void) {
     offsetrrC = (adc_buffer.rrC + offsetrrC) / 2;
     offsetdcl = (adc_buffer.dcl + offsetdcl) / 2;
     offsetdcr = (adc_buffer.dcr + offsetdcr) / 2;
+    PowerOutput_KeepOff();       /* calibration never enables the bridges */
     FOC_TIMING_END();
     return;
   }
@@ -170,20 +178,15 @@ void DMA1_Channel1_IRQHandler(void) {
 
   /* Make sure to stop BOTH motors in case of an error */
   enableFin = enable && !rtY_Left.z_errCode && !rtY_Right.z_errCode && !controlTimeoutLatched
-              && board_safety_allow_enable(1);
+              && board_safety_allow_enable(1) && PowerOutput_Armed();
 
-  // Disable PWM when current limit is reached (current chopping)
-  // This is the Level 2 of current protection. The Level 1 should kick in first given by I_MOT_MAX
-  if(ABS(curL_DC) > curDC_max || !enableFin) {
-    LEFT_TIM->BDTR &= ~TIM_BDTR_MOE;
-  } else {
-    LEFT_TIM->BDTR |= TIM_BDTR_MOE;
-  }
-
-  if(ABS(curR_DC)  > curDC_max || !enableFin) {
+  // Disable PWM when current limit is reached (current chopping).
+  // This is Level 2 current protection (Level 1 is I_MOT_MAX in the controller).
+  // Inhibit immediately, before the expensive controller math. Re-enabling is
+  // done by the MOE owner only after the whole predicate was rechecked.
+  if (ABS(curL_DC) > curDC_max || ABS(curR_DC) > curDC_max) {
     RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
-  } else {
-    RIGHT_TIM->BDTR |= TIM_BDTR_MOE;
+    LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
   }
 
   // Create square wave for buzzer and more
@@ -228,6 +231,7 @@ void DMA1_Channel1_IRQHandler(void) {
 
   /* Check for overrun */
   if (OverrunFlag) {
+    PowerOutput_KeepOff();
     FOC_TIMING_END();
     return;
   }
@@ -323,6 +327,23 @@ void DMA1_Channel1_IRQHandler(void) {
     RIGHT_TIM->RIGHT_TIM_V  = (uint16_t)CLAMP(vr + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
     RIGHT_TIM->RIGHT_TIM_W  = (uint16_t)CLAMP(wr + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
   // =================================================================
+
+  /* MOE owner: decide with fresh inputs, then prepare/confirm/raise or clear.
+   * This runs after the CCR writes so the first enable never uses old CCRs. */
+  power_output_inputs_t poi;
+  poi.armValid        = enable;
+  poi.neutralFresh    = (consecutiveNeutralFrames > 0) ? 1 : 0;
+  poi.inputsValid     = !(timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen ||
+                          ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS));
+  poi.noFault         = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 0 : 1;
+  poi.powerOk         = (uint8_t)board_startup_power_is_ok();
+  poi.adcFresh        = timeoutFlgADC ? 0 : 1;
+  poi.calibrationDone = 1;   /* the calibration early return is above */
+  poi.deadlineOk      = 1;   /* the overrun early return is above */
+  poi.leftCurrent     = (uint16_t)ABS(curL_DC);
+  poi.rightCurrent    = (uint16_t)ABS(curR_DC);
+  poi.currentLimit    = (uint16_t)curDC_max;
+  PowerOutput_FocStep(&poi);
 
   /* Indicate task complete */
   FOC_TIMING_END();

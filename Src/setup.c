@@ -573,26 +573,22 @@ void MX_TIM_Init(void) {
   sBreakDeadTimeConfig.AutomaticOutput  = TIM_AUTOMATICOUTPUT_DISABLE;
   HAL_TIMEx_ConfigBreakDeadTime(&htim_left, &sBreakDeadTimeConfig);
 
-  LEFT_TIM->BDTR &= ~TIM_BDTR_MOE;
-  RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+  /* Enable the six channels per timer WITHOUT enabling the main output.
+   * HAL_TIM_PWM_Start()/HAL_TIMEx_PWMN_Start() would set MOE on TIM1/TIM8;
+   * MOE has exactly one owner (power_output_runtime.c) and stays 0 here. */
+  LEFT_TIM->CCER  |= (TIM_CCER_CC1E | TIM_CCER_CC1NE | TIM_CCER_CC2E | TIM_CCER_CC2NE |
+                      TIM_CCER_CC3E | TIM_CCER_CC3NE);
+  RIGHT_TIM->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC1NE | TIM_CCER_CC2E | TIM_CCER_CC2NE |
+                      TIM_CCER_CC3E | TIM_CCER_CC3NE);
 
-  HAL_TIM_PWM_Start(&htim_left, TIM_CHANNEL_1);
-  HAL_TIM_PWM_Start(&htim_left, TIM_CHANNEL_2);
-  HAL_TIM_PWM_Start(&htim_left, TIM_CHANNEL_3);
-  HAL_TIMEx_PWMN_Start(&htim_left, TIM_CHANNEL_1);
-  HAL_TIMEx_PWMN_Start(&htim_left, TIM_CHANNEL_2);
-  HAL_TIMEx_PWMN_Start(&htim_left, TIM_CHANNEL_3);  
-
-  HAL_TIM_PWM_Start(&htim_right, TIM_CHANNEL_1);
-  HAL_TIM_PWM_Start(&htim_right, TIM_CHANNEL_2);
-  HAL_TIM_PWM_Start(&htim_right, TIM_CHANNEL_3);
-  HAL_TIMEx_PWMN_Start(&htim_right, TIM_CHANNEL_1);
-  HAL_TIMEx_PWMN_Start(&htim_right, TIM_CHANNEL_2);
-  HAL_TIMEx_PWMN_Start(&htim_right, TIM_CHANNEL_3);
+  /* Off state: MOE and automatic output enable are forbidden. */
+  LEFT_TIM->BDTR  &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  RIGHT_TIM->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
 
   htim_left.Instance->RCR = 1;
 
-  __HAL_TIM_ENABLE(&htim_right);
+  __HAL_TIM_ENABLE(&htim_right);   /* master */
+  __HAL_TIM_ENABLE(&htim_left);    /* gated slave */
 }
 
 void MX_ADC1_Init(void) {

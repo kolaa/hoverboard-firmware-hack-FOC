@@ -35,6 +35,7 @@
 #include "board_profile.h"
 #include "board_safety.h"
 #include "board_startup.h"
+#include "power_output_runtime.h"
 
 #if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)
 #include "hd44780.h"
@@ -472,6 +473,7 @@ int main(void) {
     board_startup_fail(BOARD_DIAG_CONFIG_INVALID);
   }
   MX_TIM_Init();
+  PowerOutput_Init();   // single MOE owner; timers are configured with MOE=0
   MX_ADC1_Init();
   MX_ADC2_Init();
 
@@ -583,12 +585,14 @@ int main(void) {
       /* Current blocking conditions revoke the permission immediately */
       if (errCode || buttonInhibit || cmdStale || inputTimeout) {
         armRequested = 0;
+        PowerOutput_Revoke();
       }
       /* The emergency latch revokes on its rising edge only: it stays active
        * until a neutral re-arm, which must still be possible. */
       static uint8_t latchPrev = 0;
       if (controlTimeoutLatched && !latchPrev) {
         armRequested = 0;
+        PowerOutput_Revoke();
       }
       latchPrev = controlTimeoutLatched;
 
@@ -633,6 +637,13 @@ int main(void) {
       /* The output-inhibit latch is the last word: a diagnostic image can
        * never enable the bridges, whatever ARM state was requested. */
       enable = (uint8_t)board_safety_allow_enable(safeOut.armed);
+      /* Publish or revoke the MOE request. Request is idempotent; the FOC
+       * interrupt is the only place that may raise MOE. */
+      if (enable) {
+        PowerOutput_Request();
+      } else {
+        PowerOutput_Revoke();
+      }
       sendArmStateIfChanged();            // report arm state changes to the ROS2 driver
 
       // ####### VARIANT_HOVERCAR #######

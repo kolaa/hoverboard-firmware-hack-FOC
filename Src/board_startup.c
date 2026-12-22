@@ -188,6 +188,10 @@ int board_startup_profile_verify(void) {
 #endif
 }
 
+static volatile uint8_t powerOkLatched = 0;
+
+int board_startup_power_is_ok(void) { return powerOkLatched != 0; }
+
 int board_startup_power_verify(void) {
 #if defined(BOARD_PROFILE_USART_ST_RC)
   /* PVD level 111: rising threshold ~3.00 V max, falling ~2.66 V min
@@ -203,11 +207,13 @@ int board_startup_power_verify(void) {
     busy_wait(2000u);                                  /* detector settling */
     configured = 1;
   }
-  if ((PWR->CR & PWR_CR_PLS) != PWR_PVDLEVEL_7) return 0;   /* actual readback */
-  if ((PWR->CR & PWR_CR_PVDE) == 0) return 0;
-  if ((PWR->CSR & PWR_FLAG_PVDO) != 0) return 0;       /* supply below threshold */
-  return 1;
+  int ok = ((PWR->CR & PWR_CR_PLS) == PWR_PVDLEVEL_7) &&
+           ((PWR->CR & PWR_CR_PVDE) != 0) &&
+           ((PWR->CSR & PWR_FLAG_PVDO) == 0);
+  powerOkLatched = ok ? 1 : 0;
+  return ok;
 #else
+  powerOkLatched = 0;
   return 0;   /* LVD qualification not implemented for this profile */
 #endif
 }

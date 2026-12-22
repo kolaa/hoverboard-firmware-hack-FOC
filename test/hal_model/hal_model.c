@@ -24,6 +24,8 @@ SysTick_TypeDef host_systick;
 uint32_t SystemCoreClock = 64000000u;
 uint32_t host_tick;
 int host_tick_auto_advance;
+uint32_t host_primask;
+DWT_Type host_dwt;
 
 #define MAX_GPIO_INITS 32
 typedef struct {
@@ -100,6 +102,8 @@ void model_reset(void) {
   SystemCoreClock = 64000000u;
   host_tick = 0;
   host_tick_auto_advance = 0;
+  host_primask = 0;
+  memset(&host_dwt, 0, sizeof(host_dwt));
   memset(fronts, 0, sizeof(fronts));
   frontCount = 0;
   authorizedOutputs = 0;

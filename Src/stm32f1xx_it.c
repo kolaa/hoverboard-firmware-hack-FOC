@@ -37,6 +37,7 @@
 #include "defines.h"
 #include "config.h"
 #include "util.h"
+#include "power_output_runtime.h"
 
 extern DMA_HandleTypeDef hdma_i2c2_rx;
 extern DMA_HandleTypeDef hdma_i2c2_tx;
@@ -61,12 +62,14 @@ extern volatile uint32_t lastFocTick;
 /*            Cortex-M3 Processor Interruption and Exception Handlers         */
 /******************************************************************************/
 
+static void FaultStopMotors(void);
+
 /**
 * @brief This function handles Non maskable interrupt.
 */
 void NMI_Handler(void) {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
-
+  FaultStopMotors();
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
 
@@ -83,8 +86,11 @@ static void FaultStopMotors(void) {
   RIGHT_TIM->CCR1 = 0;
   RIGHT_TIM->CCR2 = 0;
   RIGHT_TIM->CCR3 = 0;
-  LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
-  RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+  LEFT_TIM->BDTR  &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  RIGHT_TIM->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  extern volatile int pwml, pwmr;
+  pwml = 0;
+  pwmr = 0;
   #ifndef DISABLE_BUTTON
   HAL_GPIO_WritePin(OFF_PORT, OFF_PIN, GPIO_PIN_RESET);   // release the power latch
   #endif
@@ -209,16 +215,14 @@ void SysTick_Handler(void) {
   if ((HAL_GetTick() - lastMainLoopTick) > CONTROL_TIMEOUT_MS ||
       (HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS) {
     if (enable) controlTimeoutLatched = 1;
-    LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
-    RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+    PowerOutput_Inhibit();     // invalidate the permission, then clear both MOE
   }
   /* FOC interrupt not running anymore (e.g. DMA stopped): stop the power stage.
    * A FOC interrupt hung INSIDE its handler cannot be preempted (same NVIC
    * priority); that case is covered by the independent watchdog. */
   if ((HAL_GetTick() - lastFocTick) > 5) {
     if (enable) controlTimeoutLatched = 1;
-    LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
-    RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+    PowerOutput_Inhibit();     // invalidate the permission, then clear both MOE
   }
 
 #if defined(CONTROL_PPM_LEFT) || defined(CONTROL_PPM_RIGHT)

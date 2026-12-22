@@ -33,8 +33,10 @@ int board_startup_watchdog_verify(void);
 /* Compare the chip identity/Flash size with the selected profile. */
 int board_startup_profile_verify(void);
 
-/* Qualify the supply with PVD/LVD before EEPROM or long operations. */
+/* Qualify the supply with PVD/LVD before EEPROM or long operations.
+ * power_is_ok() returns the result of the last check (point check only). */
 int board_startup_power_verify(void);
+int board_startup_power_is_ok(void);
 
 /* Drive only the power-latch pin; never authorizes the bridges. */
 void board_startup_power_hold(void);

@@ -30,6 +30,7 @@
 #include "frame_parser.h"
 #include "dma_ring.h"
 #include "control_rx.h"
+#include "power_output_runtime.h"
 #include "arm_session.h"
 #include "crc16.h"
 #include "BLDC_controller.h"
@@ -1413,11 +1414,11 @@ static void handleArmCommand(SerialArmCommand *cmd) {
   ArmDecision dec = ArmSession_Handle(&armSession, &req);
 
   if (dec.disarm) {
-    /* Idempotent, also for a stale DISARM: always disable */
+    /* Idempotent, also for a stale DISARM: invalidate the permission first,
+     * then clear both outputs. */
     armRequested = 0;
     enable = 0;
-    LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
-    RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+    PowerOutput_Revoke();
     armCmdLast = ARM_CMD_DISARM;
   } else if (dec.armGranted) {
     armRequested = 1;
@@ -2210,9 +2211,9 @@ void saveConfig() {
 
 void poweroff(uint8_t reason) {
   enable = 0;
-  /* Force the power stage off immediately, do not wait for the next FOC interrupt */
-  LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
-  RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
+  /* Invalidate the permission, then force the power stage off immediately
+   * instead of waiting for the next FOC interrupt. */
+  PowerOutput_Revoke();
   /* Save the configuration first: the melody and the status frame take time
    * and the supply can be cut right after the power latch is released. */
   saveConfig();

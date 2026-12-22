@@ -13,6 +13,7 @@
 #include "stm32f1xx_hal.h"
 
 void MX_TIM_Init(void);
+void MX_ADC1_Init(void);
 
 static int failures;
 
@@ -34,6 +35,17 @@ int main(void) {
          model_moe_fronts(), model_forbidden_moe_fronts());
   expect(model_forbidden_moe_fronts() == 0,
          "MX_TIM_Init must not raise MOE before an explicit local authorization");
+  expect((TIM1->CR1 & TIM_CR1_CEN) != 0 && (TIM8->CR1 & TIM_CR1_CEN) != 0,
+         "both counters run after MX_TIM_Init");
+  expect((TIM1->BDTR & TIM_BDTR_MOE) == 0 && (TIM8->BDTR & TIM_BDTR_MOE) == 0,
+         "both MOE bits stay zero after MX_TIM_Init");
+
+  /* M01: DMA stays live while MOE stays off. */
+  MX_ADC1_Init();
+  expect((DMA1_Channel1->CCR & DMA_CCR_EN) != 0, "ADC DMA is enabled");
+  expect(DMA1_Channel1->CNDTR == 5, "ADC DMA transfers five words");
+  expect((TIM1->BDTR & TIM_BDTR_MOE) == 0 && (TIM8->BDTR & TIM_BDTR_MOE) == 0,
+         "ADC/DMA setup does not raise MOE");
 
   /* --- Healthy control: no start, then one authorized start ----------- */
   model_reset();

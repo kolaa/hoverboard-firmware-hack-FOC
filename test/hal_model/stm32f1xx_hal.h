@@ -21,6 +21,17 @@ extern "C" {
 #define __weak __attribute__((weak))
 #define SRAM_BASE 0x20000000u
 
+extern uint32_t host_primask;
+static inline uint32_t __get_PRIMASK(void) { return host_primask; }
+static inline void __disable_irq(void) { host_primask = 1; }
+static inline void __enable_irq(void) { host_primask = 0; }
+
+typedef struct { uint32_t CYCCNT; } DWT_Type;
+extern DWT_Type host_dwt;
+#define DWT (&host_dwt)
+
+#define TIM_SR_UIF 0x00000001u
+
 typedef enum {
   HAL_OK = 0,
   HAL_ERROR = 1,
@@ -260,6 +271,10 @@ typedef struct {
 #define TIM_CR1_CEN  0x00000001u
 #define TIM_CCER_CC1E 0x00000001u
 #define TIM_CCER_CC1NE 0x00000004u
+#define TIM_CCER_CC2E 0x00000010u
+#define TIM_CCER_CC2NE 0x00000040u
+#define TIM_CCER_CC3E 0x00000100u
+#define TIM_CCER_CC3NE 0x00000400u
 
 typedef struct {
   uint32_t Prescaler;
