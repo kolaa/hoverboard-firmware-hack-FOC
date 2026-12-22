@@ -31,18 +31,31 @@ jobs:
         pip install --upgrade platformio
     - name: PlatformIO Run
       run: pio run
+    # The diagnostic USART image is not part of default_envs.
+    - name: PlatformIO Run (USART diagnostic profile)
+      run: pio run -e USART_ST_RC
 
     # Post-build ELF contract: 64 KiB application region, 48 KiB RAM,
     # architecture, entry vector and initial MSP.
     - name: Layout checker tests
       shell: pwsh
       run: ./test/firmware_layout_tests.ps1
-    - name: Firmware layout check
+    - name: ELF checker negative tests
+      shell: pwsh
+      run: ./test/elf_checker_negative_tests.ps1 -Elf .pio/build/USART_ST_RC/firmware.elf
+    - name: Firmware layout check (mandatory images)
       shell: pwsh
       run: |
-        Get-ChildItem .pio/build -Directory | ForEach-Object {
-          $elf = Join-Path $_.FullName 'firmware.elf'
-          if (Test-Path $elf) { ./test/check_firmware_layout.ps1 -Elf $elf }
+        $mandatory = @(
+          'VARIANT_ADC','VARIANT_USART','VARIANT_NUNCHUK','VARIANT_PPM','VARIANT_PWM',
+          'VARIANT_IBUS','VARIANT_HOVERCAR','VARIANT_HOVERBOARD','VARIANT_TRANSPOTTER',
+          'VARIANT_SKATEBOARD','USART_ST_RC'
+        )
+        foreach ($name in $mandatory) {
+          $elf = ".pio/build/$name/firmware.elf"
+          if (-not (Test-Path $elf)) { Write-Error "missing mandatory ELF: $elf"; exit 1 }
+          ./test/check_firmware_layout.ps1 -Elf $elf
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
 
     - name: 'Upload Build Artifact'
