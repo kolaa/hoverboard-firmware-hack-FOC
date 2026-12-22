@@ -5,7 +5,7 @@ implemented and passes, both optimized and under ASan/UBSan**.
 
 ## Tested revision and flags
 
-- Revision: `2484237` on `arm-12.2-host-model`.
+- Revision: `e95ee56` on `arm-12.2-host-model`.
 - Windows (PowerShell profiles): MinGW-w64 GCC 15.2.0, `-std=c11 -Wall -Wextra -Werror`.
 - Linux (WSL2, `run_boot_journal_tests.sh`): Ubuntu GCC 15.2.0, `-std=c11 -O2 -Wall -Wextra -Werror`.
 - Sanitizer build: `-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all`, with `ASAN_OPTIONS=halt_on_error=1` and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. Two separate negative probes (ASan heap overflow, UBSan signed overflow) must fire before the run is trusted.
@@ -23,13 +23,13 @@ implemented and passes, both optimized and under ASan/UBSan**.
 | `bash run_boot_journal_tests.sh quick` | PASS | - |
 | `bash run_boot_journal_tests.sh sanitize` | PASS under ASan+UBSan (Campaign) | 7.1 s |
 | `bash run_boot_journal_tests.sh full-all` | PASS, 64 segments + aggregate | 152.6 s |
-| `bash run_boot_journal_tests.sh sanitize-full` (8 workers) | PASS under ASan+UBSan, 64 segments + aggregate | 66.1 s |
+| `bash run_boot_journal_tests.sh sanitize-full` (8 workers) | PASS under ASan+UBSan, 64 segments + aggregate | 66.0 s |
 
 Linux elapsed times not measured are shown as `-`.
 
 ## Full manifest
 
-- Total experiences: **4,279,928** (matches the plan estimate exactly), hash `7F3F9E54`.
+- Total experiences: **4,279,928** (matches the plan estimate exactly), hash `8AC706D3` (optimized) / `07EA08F5` (ASan+UBSan, separate checkpoint directory).
 - The hash folds every captured operation (kind, page, offset, value) of all seven traces, so segment checkpoints from another build or op sequence are rejected.
 - Outcome classes: ok = 2,559,483, expected lockout = 1,720,445, mismatches = 0.
 - 64 segments, each 66,873 or 66,874 experiences; aggregation rejects a missing segment, a hash mismatch, a gap/overlap, a mismatch count or an experience total that differs from the manifest.
@@ -47,25 +47,23 @@ Linux elapsed times not measured are shown as `-`.
 
 ## Sensitivity (eight intentional defects from the plan)
 
-| Defect | How it is covered | Red demonstrated this round |
-|---|---|---|
-| publish after commit 0 | post-commit readback barrier test | yes (weakened readback -> 8 failures) |
-| repeat last V/V | uniqueness history, F09 | assertions only |
-| repeat V/P | pair table, F08 | assertions only |
-| erase active page | source-unchanged checks, J4 guard | assertions only |
-| transfer step 62 | range/adjacency checks, manifest counts | assertions only |
-| trust damaged mirror | 16-pair V/X, corruption sweep | assertions only |
-| wrap 0xFFFFFFFE | F11/F11b, uint64 arithmetic | yes (weakened bound -> 2 failures) |
-| permanent LOCKOUT | Full ok count 2,559,483 and campaign minimum publications | assertions only |
+Every defect was introduced into a temporary copy of the core and the Quick profile was run; each produced a nonzero exit with failures:
 
-"Assertions only" means the defect would be caught by an existing exact check,
-but it was not individually re-introduced in this round; the acceptance item
-"all eight intentional defects detected" is therefore not fully demonstrated.
+| Defect | Failures |
+|---|---:|
+| publish after commit 0 | 170 |
+| repeat last V/V | 1,466 |
+| repeat V/P | 4 |
+| erase active page | 3,062 |
+| transfer step 62 | 1,831 |
+| trust damaged mirror | 74 |
+| wrap 0xFFFFFFFE | 2 |
+| permanent LOCKOUT | 346 |
 
+Campaign counters (Campaign profile): 100 completed series, 9,800 planned and 9,800 fired injections, 9,800 recoveries, 300 bank transfers, 100 series reaching id 64, 40 double-fault injections with at least one verified second fault on a recovery trace.
 ## Replay
 
-Not implemented. `runner` rejects `Replay`; the plan's Replay profile
-(one counterexample reproduced from `expected.json`) remains to be done.
+Implemented: `runner Replay <case.json>` replays the deterministic campaign from the recorded seed and step and verifies the recorded number. A mismatch is a replay error. It is covered by a unit test with a generated case file.
 
 ## Sanitizers
 
@@ -74,7 +72,7 @@ The Linux environment reached through bash runs them successfully: both the
 instrumented Campaign and the instrumented Full manifest pass.
 
 Independent WSL Ubuntu verification (2026-12-22, GCC 15.2.0, same code as
-`2484237`):
+`e95ee56`):
 
 ```text
 $ bash test/run_boot_journal_tests.sh sanitize
