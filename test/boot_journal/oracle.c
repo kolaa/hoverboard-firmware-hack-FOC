@@ -45,8 +45,7 @@ void oracle_encode(uint8_t out[BOOT_SLOT_SIZE], const boot_binding_t *binding, b
   out[31] = (uint8_t)(commit >> 8);
 }
 
-bool oracle_previous_limit(uint32_t generation, uint32_t *limit) {
-  if (generation == 0) {
+bool oracle_previous_limit(uint32_t generation, uint32_t *limit) {  if (generation == 0) {
     return false;
   }
   uint64_t v = 63ull * ((uint64_t)generation - 1);
@@ -67,4 +66,53 @@ bool oracle_next_counter(uint32_t previous_limit, uint32_t slot, uint32_t *count
   }
   *counter = (uint32_t)v;
   return true;
+}
+
+static uint32_t oracle_get32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t oracle_get16(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
+
+oracle_header_t oracle_read_header(const uint8_t slot[BOOT_SLOT_SIZE], const boot_binding_t *binding) {
+  oracle_header_t h = {ORACLE_HEADER_X, 0, 0};
+  bool erased = true;
+  for (int i = 0; i < BOOT_SLOT_SIZE; i++) {
+    if (slot[i] != 0xFF) {
+      erased = false;
+      break;
+    }
+  }
+  if (erased) {
+    h.state = ORACLE_HEADER_E;
+    return h;
+  }
+  if (slot[0] != 'B' || slot[1] != '1' || slot[2] != '2' || slot[3] != 'H') {
+    return h;
+  }
+  uint32_t installation = oracle_get32(slot + 4);
+  uint32_t generation = oracle_get32(slot + 8);
+  uint32_t counter = oracle_get32(slot + 12);
+  if (installation != binding->installation_id) {
+    return h;
+  }
+  if (oracle_get32(slot + 20) != oracle_crc32(binding->uid, 12)) {
+    return h;
+  }
+  if (oracle_get32(slot + 16) != ~counter) {
+    return h;
+  }
+  uint8_t covered[26];
+  memcpy(covered, slot, 24);
+  memcpy(covered + 24, slot + 28, 2);
+  if (oracle_get32(slot + 24) != oracle_crc32(covered, sizeof(covered))) {
+    return h;
+  }
+  if (oracle_get16(slot + 28) != 0 || oracle_get16(slot + 30) != 0xA55A || generation == 0) {
+    return h;
+  }
+  h.state = ORACLE_HEADER_V;
+  h.generation = generation;
+  h.previous_limit = counter;
+  return h;
 }

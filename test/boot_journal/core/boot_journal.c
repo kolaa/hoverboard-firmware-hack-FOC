@@ -692,11 +692,11 @@ static boot_reason_t write_halfword(boot_journal_t *j, int page, int offset, uin
 /* ARM-12.1 section 2.2 step 2: body 0, body 1, verify both, commit 0, commit 1,
  * verify both. Nothing is published before the last re-read.
  */
-static boot_reason_t write_pair(boot_journal_t *j, int bank, uint32_t generation, uint32_t counter,
-                                uint16_t slot) {
+static boot_reason_t write_slot_pair(boot_journal_t *j, int bank, uint16_t slot, boot_magic_t magic,
+                                     uint32_t generation, uint32_t counter) {
   uint8_t expected[BOOT_SLOT_SIZE];
   boot_record_fields_t fields = {
-      .magic = BOOT_MAGIC_ENTRY, .generation = generation, .counter = counter, .slot = slot};
+      .magic = magic, .generation = generation, .counter = counter, .slot = slot};
   boot_record_encode(expected, &fields, &j->binding);
 
   for (int copy = 0; copy < 2; copy++) {
@@ -738,6 +738,17 @@ static boot_reason_t write_pair(boot_journal_t *j, int bank, uint32_t generation
   return BOOT_REASON_NONE;
 }
 
+static boot_reason_t erase_and_verify(boot_journal_t *j, int page) {
+  if (j->storage.erase_page(j->storage.ctx, (uint32_t)page) != BOOT_IO_OK) {
+    return BOOT_REASON_IO_ERROR;
+  }
+  bool erased = false;
+  if (!page_is_erased(j, page, &erased)) {
+    return BOOT_REASON_IO_ERROR;
+  }
+  return erased ? BOOT_REASON_NONE : BOOT_REASON_VERIFY_FAILED;
+}
+
 void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
   memset(out, 0, sizeof(*out));
   out->status = BOOT_STATUS_LOCKOUT;
@@ -754,18 +765,72 @@ void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
     out->reason = scan.reason;
     return;
   }
-  if (scan.plan != BOOT_PLAN_APPEND) {
-    /* Transfers (ROTATE / CONTINUE_TRANSFER) are the next stage. */
+
+  uint32_t number = 0;
+  uint32_t generation = scan.generation;
+  boot_reason_t r = BOOT_REASON_NONE;
+
+  if (scan.plan == BOOT_PLAN_APPEND || scan.plan == BOOT_PLAN_CONTINUE_TRANSFER) {
+    uint64_t slot64 = (uint64_t)scan.next_counter - (uint64_t)scan.previous_limit;
+    if (slot64 < 1 || slot64 > BOOT_ENTRY_SLOTS) {
+      out->reason = BOOT_REASON_BAD_HEADER;
+      return;
+    }
+    r = write_slot_pair(j, scan.bank, (uint16_t)slot64, BOOT_MAGIC_ENTRY, scan.generation, scan.next_counter);
+    number = scan.next_counter;
+  } else if (scan.plan == BOOT_PLAN_ROTATE) {
+    int target = 1 - scan.bank;
+    uint32_t next_generation = 0;
+    uint32_t next_limit = 0;
+    if (!boot_journal_next_generation(scan.generation, scan.previous_limit, &next_generation, &next_limit)) {
+      out->reason = BOOT_REASON_COUNTER_EXHAUSTED;
+      return;
+    }
+
+    /* ARM-12.2 section 4: erase target page 0, verify, then page 1, verify.
+     * Only the target (the inactive bank) is ever erased; the source bank
+     * stays byte-identical. */
+    if (scan.erase_target_page >= 0) {
+      r = erase_and_verify(j, scan.erase_target_page);
+      if (r != BOOT_REASON_NONE) {
+        out->reason = r;
+        return;
+      }
+      if (scan.erase_target_page == target * 2) {
+        r = erase_and_verify(j, target * 2 + 1);
+        if (r != BOOT_REASON_NONE) {
+          out->reason = r;
+          return;
+        }
+      }
+    }
+
+    bool erased0 = false;
+    bool erased1 = false;
+    if (!page_is_erased(j, target * 2, &erased0) || !page_is_erased(j, target * 2 + 1, &erased1)) {
+      out->reason = BOOT_REASON_IO_ERROR;
+      return;
+    }
+    if (!erased0 || !erased1) {
+      out->reason = BOOT_REASON_VERIFY_FAILED;
+      return;
+    }
+
+    r = write_slot_pair(j, target, 0, BOOT_MAGIC_HEADER, next_generation, next_limit);
+    if (r == BOOT_REASON_NONE) {
+      r = write_slot_pair(j, target, 1, BOOT_MAGIC_ENTRY, next_generation, next_limit + 1);
+    }
+    if (r != BOOT_REASON_NONE) {
+      out->reason = r;
+      return;
+    }
+    number = next_limit + 1;
+    generation = next_generation;
+  } else {
     out->reason = BOOT_REASON_AMBIGUOUS_TRANSFER;
     return;
   }
 
-  uint64_t slot64 = (uint64_t)scan.next_counter - (uint64_t)scan.previous_limit;
-  if (slot64 < 1 || slot64 > BOOT_ENTRY_SLOTS) {
-    out->reason = BOOT_REASON_BAD_HEADER;
-    return;
-  }
-  boot_reason_t r = write_pair(j, scan.bank, scan.generation, scan.next_counter, (uint16_t)slot64);
   if (r != BOOT_REASON_NONE) {
     out->reason = r;
     return;
@@ -773,8 +838,8 @@ void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
 
   out->status = BOOT_STATUS_OK;
   out->reason = BOOT_REASON_NONE;
-  out->generation = scan.generation;
-  out->counter = scan.next_counter;
-  out->boot_id = ((uint64_t)j->binding.installation_id << 32) | (uint64_t)scan.next_counter;
+  out->generation = generation;
+  out->counter = number;
+  out->boot_id = ((uint64_t)j->binding.installation_id << 32) | (uint64_t)number;
   out->valid = true;
 }

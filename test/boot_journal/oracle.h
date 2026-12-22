@@ -13,6 +13,17 @@
 
 uint32_t oracle_crc32(const uint8_t *data, size_t length);
 
+typedef enum { ORACLE_HEADER_E = 0, ORACLE_HEADER_V, ORACLE_HEADER_X } oracle_header_state_t;
+
+typedef struct {
+  oracle_header_state_t state;
+  uint32_t generation;
+  uint32_t previous_limit;
+} oracle_header_t;
+
+/* Independent header check, not calling the implementation. */
+oracle_header_t oracle_read_header(const uint8_t slot[BOOT_SLOT_SIZE], const boot_binding_t *binding);
+
 void oracle_encode(uint8_t out[BOOT_SLOT_SIZE], const boot_binding_t *binding, boot_magic_t magic,
                    uint32_t generation, uint32_t counter, uint16_t slot_number, uint16_t commit);
 

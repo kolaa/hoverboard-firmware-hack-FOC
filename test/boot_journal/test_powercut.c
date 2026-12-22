@@ -14,13 +14,15 @@ static flash_t g_flash;
 static flash_image_t g_image;
 static boot_journal_t g_journal;
 
-static void setup(const flash_image_t *image) {
+static void setup_with_provisioning(const flash_image_t *image, bool provisioned) {
   flash_init(&g_flash, 0xFF);
   flash_load_image(&g_flash, image);
   flash_reset_journal(&g_flash);
   boot_storage_t storage = fixture_storage(&g_flash);
-  boot_journal_init(&g_journal, &storage, &FIXTURE_BINDING, true);
+  boot_journal_init(&g_journal, &storage, &FIXTURE_BINDING, provisioned);
 }
+
+static void setup(const flash_image_t *image) { setup_with_provisioning(image, true); }
 
 static void restart_context(boot_journal_t *j) {
   boot_storage_t storage = fixture_storage(&g_flash);
@@ -56,11 +58,6 @@ static void expect_alloc_lockout(boot_reason_t reason) {
   CHECK(!r.valid);
   CHECK_EQ(r.counter, 0u);
   CHECK_EQ(r.boot_id, 0u);
-}
-
-static void expect_no_writes(void) {
-  CHECK_EQ(flash_journal_count(&g_flash, FLASH_OP_PROGRAM16), 0u);
-  CHECK_EQ(flash_journal_count(&g_flash, FLASH_OP_ERASE), 0u);
 }
 
 static void write_pair(flash_image_t *image, int bank, int slot, const uint8_t c0[BOOT_SLOT_SIZE],
@@ -136,8 +133,8 @@ static void test_basic_issuance(void) {
   setup(&g_image);
   expect_alloc_ok(63);
 
-  /* F10: slot 63 consumed. The bank is full, which needs the transfer stage;
-   * T4 must refuse without writing anything (no rotation here). */
+  /* F10: slot 63 consumed. The bank is full, so the transfer stage issues
+   * the next generation's first number, skipping 63. */
   fixture_clear(&g_image);
   fixture_write_header(&g_image, 0, 1, 0, BOOT_COMMIT_VALUE);
   for (int slot = 1; slot <= 62; slot++) {
@@ -153,8 +150,8 @@ static void test_basic_issuance(void) {
     write_pair(&g_image, 0, 63, c0, c1);
   }
   setup(&g_image);
-  expect_alloc_lockout(BOOT_REASON_AMBIGUOUS_TRANSFER);
-  expect_no_writes();
+  expect_alloc_ok(64);
+  CHECK_EQ(inspect_now().next_counter, 65);
 }
 
 static void test_counter_boundary(void) {
@@ -296,26 +293,25 @@ static void run_cut_sweep(const flash_image_t *base, uint32_t first_number) {
       restart_context(&recovered);
       boot_alloc_t rec = allocate(&recovered);
       if (expected > 63u) {
-        /* Bank is full: the snapshot must be a clean rotation, not damage,
-         * and T4 refuses only because transfers are not implemented yet. */
-        CHECK(!rec.valid);
-        CHECK_EQ(rec.counter, 0u);
-        CHECK_EQ(rec.reason, BOOT_REASON_AMBIGUOUS_TRANSFER);
-        boot_inspect_t s = inspect_now();
-        CHECK_EQ(s.status, BOOT_STATUS_OK);
-        CHECK_EQ(s.plan, BOOT_PLAN_ROTATE);
-        CHECK_EQ(s.next_counter, 64u);
-        CHECK_EQ(s.erase_target_page, -1); /* target B is fully erased */
+        /* Bank is full: the transfer issues the next generation's number. */
+        CHECK_EQ(rec.counter, 64u);
+        CHECK(rec.valid);
+        boot_journal_t after;
+        restart_context(&after);
+        boot_alloc_t rec2 = allocate(&after);
+        CHECK_EQ(rec2.counter, 65u);
+        CHECK(rec2.valid);
       } else {
         CHECK_EQ(rec.counter, expected);
         CHECK(rec.valid);
 
-        /* Monotonic continuation on the next restart (or transfer). */
+        /* Monotonic continuation on the next restart (or transfer at 63). */
         boot_journal_t after;
         restart_context(&after);
         boot_alloc_t rec2 = allocate(&after);
         if (expected == 63u) {
-          CHECK(!rec2.valid);
+          CHECK_EQ(rec2.counter, 64u);
+          CHECK(rec2.valid);
         } else {
           CHECK_EQ(rec2.counter, expected + 1);
           CHECK(rec2.valid);
@@ -517,6 +513,364 @@ static void test_direct_error_injection(void) {
   run_error_injection(&g_image, 65);
 }
 
+static void expect_bank_pair(int bank, int slot, boot_magic_t magic, uint32_t generation, uint32_t counter) {
+  uint8_t expected[BOOT_SLOT_SIZE];
+  oracle_encode(expected, &FIXTURE_BINDING, magic, generation, counter, (uint16_t)slot, BOOT_COMMIT_VALUE);
+  CHECK(memcmp(&g_flash.pages[bank * 2][slot * BOOT_SLOT_SIZE], expected, BOOT_SLOT_SIZE) == 0);
+  CHECK(memcmp(&g_flash.pages[bank * 2 + 1][slot * BOOT_SLOT_SIZE], expected, BOOT_SLOT_SIZE) == 0);
+}
+
+static void expect_no_writes(void) {
+  CHECK_EQ(flash_journal_count(&g_flash, FLASH_OP_PROGRAM16), 0u);
+  CHECK_EQ(flash_journal_count(&g_flash, FLASH_OP_ERASE), 0u);
+}
+
+static void check_bank_unchanged(const flash_image_t *base, int bank) {
+  for (int copy = 0; copy < 2; copy++) {
+    CHECK(memcmp(g_flash.pages[bank * 2 + copy], base->pages[bank * 2 + copy], FLASH_PAGE_SIZE) == 0);
+  }
+}
+
+static void test_transfer_scenarios(void) {
+  /* F04: full A g1, B never used -> first transfer into an erased bank. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  setup(&g_image);
+  expect_alloc_ok(64);
+  expect_bank_pair(1, 0, BOOT_MAGIC_HEADER, 2, 63);
+  expect_bank_pair(1, 1, BOOT_MAGIC_ENTRY, 2, 64);
+  check_bank_unchanged(&g_image, 0);
+  CHECK_EQ(inspect_now().next_counter, 65);
+
+  /* F05: full B g2, used A g1 -> real erase of the non-empty A. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  setup(&g_image);
+  expect_alloc_ok(127);
+  expect_bank_pair(0, 0, BOOT_MAGIC_HEADER, 3, 126);
+  expect_bank_pair(0, 1, BOOT_MAGIC_ENTRY, 3, 127);
+  check_bank_unchanged(&g_image, 1);
+  CHECK_EQ(g_flash.cumulative_erase_count[0], 1u);
+  CHECK_EQ(g_flash.cumulative_erase_count[1], 1u);
+
+  /* F06: full A g3, used B g2 -> real erase of the non-empty B. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  fill_bank_full(&g_image, 0, 3);
+  setup(&g_image);
+  expect_alloc_ok(190);
+  expect_bank_pair(1, 0, BOOT_MAGIC_HEADER, 4, 189);
+  expect_bank_pair(1, 1, BOOT_MAGIC_ENTRY, 4, 190);
+  check_bank_unchanged(&g_image, 0);
+
+  /* F07: full predecessor and a fresh V/V header -> continue, no erase. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  setup(&g_image);
+  expect_alloc_ok(64);
+  expect_bank_pair(1, 1, BOOT_MAGIC_ENTRY, 2, 64);
+  CHECK_EQ(g_flash.cumulative_erase_count[0] + g_flash.cumulative_erase_count[1] +
+               g_flash.cumulative_erase_count[2] + g_flash.cumulative_erase_count[3], 0u);
+
+  /* F08: first new record V/P -> previous_limit + 2. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  {
+    uint8_t body[BOOT_SLOT_SIZE];
+    oracle_encode(body, &FIXTURE_BINDING, BOOT_MAGIC_ENTRY, 2, 64, 1, BOOT_COMMIT_VALUE);
+    body[30] = 0x5A;
+    body[31] = 0xFF;
+    fixture_write_slot(&g_image, 2, 1, body);
+    body[30] = 0xFF;
+    body[31] = 0xFF;
+    fixture_write_slot(&g_image, 3, 1, body);
+  }
+  setup(&g_image);
+  expect_alloc_ok(65);
+
+  /* F09: one V/V in the new bank -> no second transfer. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 1, 1, 2, 64, 1, BOOT_COMMIT_VALUE);
+  setup(&g_image);
+  expect_alloc_ok(65);
+
+  /* F11a: last representable bank, first id FD then FE, then exhausted. */
+  const uint32_t generation = 68174085u;
+  const uint32_t pred_gen = 68174084u;
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 1, pred_gen);
+  setup(&g_image);
+  expect_alloc_ok(0xFFFFFFFDu);
+  {
+    boot_journal_t next;
+    restart_context(&next);
+    boot_alloc_t r = allocate(&next);
+    CHECK_EQ(r.counter, 0xFFFFFFFEu);
+    CHECK(r.valid);
+    restart_context(&next);
+    r = allocate(&next);
+    CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+    CHECK_EQ(r.reason, BOOT_REASON_COUNTER_EXHAUSTED);
+    CHECK(!r.valid);
+  }
+
+  /* F11b: the boundary is already consumed -> exhaustion, no writes. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 1, pred_gen);
+  fixture_write_header(&g_image, 0, generation, 0xFFFFFFFCu, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 1, generation, 0xFFFFFFFDu, 1, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 2, generation, 0xFFFFFFFEu, 2, BOOT_COMMIT_VALUE);
+  setup(&g_image);
+  expect_alloc_lockout(BOOT_REASON_COUNTER_EXHAUSTED);
+  expect_no_writes();
+
+  /* F11d: header previous_limit FE/FF -> BAD_HEADER, no writes. */
+  const uint32_t bad_limits[2] = {0xFFFFFFFEu, 0xFFFFFFFFu};
+  for (int i = 0; i < 2; i++) {
+    fixture_clear(&g_image);
+    fill_bank_full(&g_image, 1, pred_gen);
+    fixture_write_header(&g_image, 0, generation, bad_limits[i], BOOT_COMMIT_VALUE);
+    setup(&g_image);
+    expect_alloc_lockout(BOOT_REASON_BAD_HEADER);
+    expect_no_writes();
+  }
+}
+
+static void test_unprovisioned_resume_through_allocate(void) {
+  /* Same snapshots as BJ-9, now through the real allocate_once. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  fill_bank_full(&g_image, 0, 3);
+  memset(g_image.pages[2], 0xFF, FLASH_PAGE_SIZE);
+  setup_with_provisioning(&g_image, false);
+  expect_alloc_lockout(BOOT_REASON_EMPTY_UNPROVISIONED);
+  expect_no_writes();
+
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  memset(g_image.pages[0], 0xFF, FLASH_PAGE_SIZE);
+  setup_with_provisioning(&g_image, false);
+  expect_alloc_lockout(BOOT_REASON_EMPTY_UNPROVISIONED);
+  expect_no_writes();
+}
+
+typedef struct {
+  int kind; /* 0 read, 1 program16, 2 erase */
+  int page;
+  int offset;
+  uint16_t value;
+} all_op_t;
+
+enum { ALL_READ = 0, ALL_PROG, ALL_ERASE };
+
+static int capture_all(all_op_t *ops, int capacity) {
+  int n = 0;
+  for (size_t i = 0; i < g_flash.journal_len && n < capacity; i++) {
+    flash_op_t op;
+    int page;
+    int offset;
+    uint16_t value;
+    flash_result_t result;
+    if (!flash_journal_op_at(&g_flash, i, &op, &page, &offset, &value, &result)) {
+      break;
+    }
+    if (op == FLASH_OP_READ) {
+      ops[n++] = (all_op_t){ALL_READ, page, offset, 0};
+    } else if (op == FLASH_OP_PROGRAM16) {
+      ops[n++] = (all_op_t){ALL_PROG, page, offset, value};
+    } else if (op == FLASH_OP_ERASE) {
+      ops[n++] = (all_op_t){ALL_ERASE, page, 0, 0};
+    }
+  }
+  return n;
+}
+
+static bool all_ff(const uint8_t *data, int length) {
+  for (int i = 0; i < length; i++) {
+    if (data[i] != 0xFF) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Independent prediction for the transfer snapshot. Returns false on a
+ * snapshot that must lock out, else the next number the recovery issues. */
+static bool predict_transfer(const flash_image_t *base, int target, uint32_t source_generation,
+                             uint32_t next_number, uint32_t *expected) {
+  const uint8_t *h0 = g_flash.pages[target * 2];
+  const uint8_t *h1 = g_flash.pages[target * 2 + 1];
+  oracle_header_t o0 = oracle_read_header(h0, &FIXTURE_BINDING);
+  oracle_header_t o1 = oracle_read_header(h1, &FIXTURE_BINDING);
+  *expected = next_number;
+
+  if (o0.state == ORACLE_HEADER_E && o1.state == ORACLE_HEADER_E) {
+    return all_ff(g_flash.pages[target * 2], FLASH_PAGE_SIZE) &&
+           all_ff(g_flash.pages[target * 2 + 1], FLASH_PAGE_SIZE);
+  }
+  if (o0.state == ORACLE_HEADER_V && o1.state == ORACLE_HEADER_V) {
+    if (o0.generation != o1.generation || o0.previous_limit != o1.previous_limit) {
+      return false;
+    }
+    if (o0.generation == source_generation - 1) {
+      /* untouched old predecessor: rotation will erase it */
+      return memcmp(h0, base->pages[target * 2], FLASH_PAGE_SIZE) == 0 &&
+             memcmp(h1, base->pages[target * 2 + 1], FLASH_PAGE_SIZE) == 0;
+    }
+    if (o0.generation == source_generation + 1) {
+      /* fresh header: the first record is either untouched or consumed */
+      bool slot1_erased = all_ff(g_flash.pages[target * 2] + BOOT_SLOT_SIZE, BOOT_SLOT_SIZE) &&
+                          all_ff(g_flash.pages[target * 2 + 1] + BOOT_SLOT_SIZE, BOOT_SLOT_SIZE);
+      if (!slot1_erased) {
+        *expected = next_number + 1;
+      }
+      return true;
+    }
+    return false;
+  }
+  if (o0.state == ORACLE_HEADER_E && o1.state == ORACLE_HEADER_V) {
+    /* interrupted second erase: allowed only with page 0 fully erased and
+     * page 1 still the untouched predecessor */
+    return all_ff(h0, FLASH_PAGE_SIZE) &&
+           memcmp(h1, base->pages[target * 2 + 1], FLASH_PAGE_SIZE) == 0;
+  }
+  return false;
+}
+
+static void run_transfer_sweep(const flash_image_t *base, int source_bank, uint32_t next_number,
+                               bool expect_erase) {
+  flash_init(&g_flash, 0xFF);
+  flash_load_image(&g_flash, base);
+  flash_reset_journal(&g_flash);
+  boot_journal_t j;
+  restart_context(&j);
+  boot_alloc_t out = allocate(&j);
+  CHECK(out.valid);
+  CHECK_EQ(out.counter, next_number);
+
+  static all_op_t ops[4096];
+  int count = capture_all(ops, 4096);
+  CHECK(count > 0);
+  int programs = 0;
+  int erases = 0;
+  for (int i = 0; i < count; i++) {
+    if (ops[i].kind == ALL_PROG) programs++;
+    if (ops[i].kind == ALL_ERASE) erases++;
+  }
+  CHECK(programs >= 20);
+  CHECK(erases >= (expect_erase ? 1 : 0));
+
+  oracle_header_t source = oracle_read_header(base->pages[source_bank * 2], &FIXTURE_BINDING);
+  CHECK_EQ(source.state, ORACLE_HEADER_V);
+  int target = 1 - source_bank;
+
+  /* Every read can be the power cut: a read error must always surface. */
+  for (int k = 0; k < count; k++) {
+    if (ops[k].kind != ALL_READ) {
+      continue;
+    }
+    flash_init(&g_flash, 0xFF);
+    flash_load_image(&g_flash, base);
+    flash_reset_journal(&g_flash);
+    int skip = 0;
+    for (int i = 0; i < k; i++) {
+      if (ops[i].kind == ALL_READ && ops[i].page == ops[k].page && ops[i].offset == ops[k].offset) {
+        skip++;
+      }
+    }
+    flash_inject_io_error_after(&g_flash, FLASH_OP_READ, ops[k].page, ops[k].offset, skip, 1);
+    boot_journal_t ctx;
+    restart_context(&ctx);
+    boot_alloc_t r = allocate(&ctx);
+    CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+    CHECK_EQ(r.reason, BOOT_REASON_IO_ERROR);
+    CHECK(!r.valid);
+    check_bank_unchanged(base, source_bank);
+  }
+
+  /* Every program16 and erase can be the power cut. */
+  for (int k = 0; k < count; k++) {
+    if (ops[k].kind == ALL_READ) {
+      continue;
+    }
+    int outcomes = (ops[k].kind == ALL_PROG) ? 2 : 3;
+    for (int o = 0; o < outcomes; o++) {
+      flash_init(&g_flash, 0xFF);
+      flash_load_image(&g_flash, base);
+      flash_reset_journal(&g_flash);
+      for (int i = 0; i < k; i++) {
+        if (ops[i].kind == ALL_PROG) {
+          CHECK_EQ(flash_program16(&g_flash, ops[i].page, ops[i].offset, ops[i].value), FLASH_OK);
+        } else if (ops[i].kind == ALL_ERASE) {
+          CHECK_EQ(flash_erase_page(&g_flash, ops[i].page), FLASH_OK);
+        }
+      }
+      if (ops[k].kind == ALL_PROG) {
+        uint16_t observed = (o == 0) ? (uint16_t)(ops[k].value | (uint16_t)(~ops[k].value & 0x0F0Fu))
+                                     : (uint16_t)0xFFFF;
+        flash_inject_program_result(&g_flash, ops[k].page, ops[k].offset, observed);
+        CHECK_EQ(flash_program16(&g_flash, ops[k].page, ops[k].offset, ops[k].value), FLASH_ERR_IO);
+      } else if (o == 0) {
+        uint8_t mask[FLASH_PAGE_SIZE];
+        memset(mask, 0x55, sizeof(mask));
+        flash_inject_erase_mask(&g_flash, ops[k].page, mask);
+        CHECK_EQ(flash_erase_page(&g_flash, ops[k].page), FLASH_ERR_IO);
+      } else if (o == 1) {
+        uint8_t mask[FLASH_PAGE_SIZE];
+        memset(mask, 0xFF, sizeof(mask));
+        flash_inject_erase_mask(&g_flash, ops[k].page, mask);
+        CHECK_EQ(flash_erase_page(&g_flash, ops[k].page), FLASH_ERR_IO);
+      } else {
+        CHECK_EQ(flash_erase_page(&g_flash, ops[k].page), FLASH_OK);
+      }
+
+      uint32_t expected = 0;
+      bool predicted_ok = predict_transfer(base, target, source.generation, next_number, &expected);
+      unsigned programs_before = g_flash.op_count[FLASH_OP_PROGRAM16];
+      unsigned erases_before = g_flash.op_count[FLASH_OP_ERASE];
+      boot_journal_t ctx;
+      restart_context(&ctx);
+      boot_alloc_t r = allocate(&ctx);
+      check_bank_unchanged(base, source_bank);
+      if (predicted_ok) {
+        CHECK_EQ(r.counter, expected);
+        CHECK(r.valid);
+      } else {
+        CHECK(!r.valid);
+        CHECK_EQ(g_flash.op_count[FLASH_OP_PROGRAM16], programs_before);
+        CHECK_EQ(g_flash.op_count[FLASH_OP_ERASE], erases_before);
+      }
+    }
+  }
+}
+
+static void test_transfer_power_cuts(void) {
+  /* Real erase of a non-empty A, then of a non-empty B. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  run_transfer_sweep(&g_image, 1, 127, true);
+
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  fill_bank_full(&g_image, 0, 3);
+  run_transfer_sweep(&g_image, 0, 190, true);
+
+  /* First transfer into a clean bank. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  run_transfer_sweep(&g_image, 0, 64, false);
+}
+
 int test_powercut_run(void) {
   int start = test_failures;
   test_basic_issuance();
@@ -527,5 +881,8 @@ int test_powercut_run(void) {
   test_verify_failure();
   test_commit_readback_barrier();
   test_direct_error_injection();
+  test_transfer_scenarios();
+  test_unprovisioned_resume_through_allocate();
+  test_transfer_power_cuts();
   return test_failures - start;
 }
