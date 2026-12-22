@@ -1,13 +1,11 @@
 # ARM-12.2 results (host boot journal model, T1-T7)
 
-Status: host model complete through T6; T7 integration done; **Full is now
-implemented and passes when all 64 manifest segments are present**. The
-instrumented Full sanitizer pass has not been run (it is very expensive); the
-instrumented Campaign pass is green.
+Status: host model complete through T6; T7 integration done; **Full is
+implemented and passes, both optimized and under ASan/UBSan**.
 
 ## Tested revision and flags
 
-- Revision: `5a20960` on `arm-12.2-host-model`.
+- Revision: `2484237` on `arm-12.2-host-model`.
 - Windows (PowerShell profiles): MinGW-w64 GCC 15.2.0, `-std=c11 -Wall -Wextra -Werror`.
 - Linux (WSL2, `run_boot_journal_tests.sh`): Ubuntu GCC 15.2.0, `-std=c11 -O2 -Wall -Wextra -Werror`.
 - Sanitizer build: `-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all`, with `ASAN_OPTIONS=halt_on_error=1` and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. Two separate negative probes (ASan heap overflow, UBSan signed overflow) must fire before the run is trusted.
@@ -23,14 +21,16 @@ instrumented Campaign pass is green.
 | 64 x `runner.exe Full <i> 64` | 0 failures | 251.9 s total |
 | `run_host_tests.ps1` | PASS (5 existing suites + boot journal Quick) | - |
 | `bash run_boot_journal_tests.sh quick` | PASS | - |
-| `bash run_boot_journal_tests.sh sanitize` | PASS under ASan+UBSan (Campaign) | - |
+| `bash run_boot_journal_tests.sh sanitize` | PASS under ASan+UBSan (Campaign) | 7.1 s |
 | `bash run_boot_journal_tests.sh full-all` | PASS, 64 segments + aggregate | 152.6 s |
+| `bash run_boot_journal_tests.sh sanitize-full` (8 workers) | PASS under ASan+UBSan, 64 segments + aggregate | 66.1 s |
 
 Linux elapsed times not measured are shown as `-`.
 
 ## Full manifest
 
-- Total experiences: **4,279,928** (matches the plan estimate exactly), hash `CBA3B4D4`.
+- Total experiences: **4,279,928** (matches the plan estimate exactly), hash `7F3F9E54`.
+- The hash folds every captured operation (kind, page, offset, value) of all seven traces, so segment checkpoints from another build or op sequence are rejected.
 - Outcome classes: ok = 2,559,483, expected lockout = 1,720,445, mismatches = 0.
 - 64 segments, each 66,873 or 66,874 experiences; aggregation rejects a missing segment, a hash mismatch, a gap/overlap, a mismatch count or an experience total that differs from the manifest.
 - Per-trace outcome counts (independently recomputed and matching the plan): F00 474,636; F01 476,932; F03 346,048; F04 951,300; F05 824,224; F06 888,576; F11 318,212.
@@ -70,9 +70,8 @@ Not implemented. `runner` rejects `Replay`; the plan's Replay profile
 ## Sanitizers
 
 ASan/UBSan are unavailable natively on Windows/MinGW (SANITIZER_UNAVAILABLE).
-The Linux environment reached through bash runs them successfully: the
-instrumented Campaign passes. The instrumented Full run was not performed;
-that is an explicit gap, not a pass.
+The Linux environment reached through bash runs them successfully: both the
+instrumented Campaign and the instrumented Full manifest pass.
 
 ## Limitations
 
@@ -91,6 +90,7 @@ powershell -NoProfile -File test/run_host_tests.ps1
 
 ```bash
 bash test/run_boot_journal_tests.sh quick
-bash test/run_boot_journal_tests.sh full-all   # 64 segments then aggregate
-bash test/run_boot_journal_tests.sh sanitize   # needs ASan/UBSan
+bash test/run_boot_journal_tests.sh full-all       # 64 segments then aggregate
+bash test/run_boot_journal_tests.sh sanitize      # needs ASan/UBSan
+bash test/run_boot_journal_tests.sh sanitize-full # instrumented 64 segments
 ```
