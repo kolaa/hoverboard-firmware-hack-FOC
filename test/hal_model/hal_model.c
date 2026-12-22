@@ -216,7 +216,7 @@ HAL_StatusTypeDef HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init
     int pi = gpio_port_index(GPIOx);
     gpioInits[gpioInitCount].port = pi;
     gpioInits[gpioInitCount].pin = GPIO_Init->Pin;
-    gpioInits[gpioInitCount].odr = GPIOx->ODR & GPIO_Init->Pin;
+    gpioInits[gpioInitCount].odr = (GPIOx->ODR & GPIO_Init->Pin) ? 1u : 0u;
     gpioInits[gpioInitCount].written = (gpioWritten[pi] & GPIO_Init->Pin) ? 1 : 0;
     gpioInitCount++;
   }

@@ -41,6 +41,18 @@ $tests = @(
      Test = "test/power_stage_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
+  # Independent HS/LS levels and a confirmed per-MCU semantics choice.
+  @{ Name = "power_stage_levels"; Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "Src/power_stage.c", "test/hal_model/hal_model.c");
+     Test = "test/power_stage_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+                "-DPOWER_STAGE_HS_GATE_OFF_LEVEL=0", "-DPOWER_STAGE_LS_GATE_OFF_LEVEL=1",
+                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
+  @{ Name = "power_stage_semantics"; Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "Src/power_stage.c", "test/hal_model/hal_model.c");
+     Test = "test/power_stage_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",
+                "-DPOWER_STAGE_HW_CONFIRMED=1",
+                "-DPOWER_STAGE_CONFIRMED_OUTPUT_SEMANTICS=POWER_STAGE_SEMANTICS_POLARITY_APPLIED",
+                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   @{ Name = "startup_clock";   Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
      Test = "test/startup_clock_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC",

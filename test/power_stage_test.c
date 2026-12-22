@@ -65,7 +65,10 @@ int main(void) {
       if (mport == port && mpin == pin) {
         found = 1;
         if (!written) writtenOk = 0;
-        if (modr != safe) odrOk = 0;
+        if (modr != safe) {
+          printf("  mismatch: port=%d pin=0x%X safe=%u odr=%u\n", mport, mpin, safe, modr);
+          odrOk = 0;
+        }
       }
     }
     if (!found) unique = 0;
@@ -85,13 +88,37 @@ int main(void) {
          power_stage_gate_off_level(POWER_STAGE_LOW_SIDE));
   expect(power_stage_timer_idle_raw(POWER_STAGE_HIGH_SIDE) == 0, "high side raw idle is OISx=0");
   expect(power_stage_timer_idle_raw(POWER_STAGE_LOW_SIDE) == 1, "low side raw idle is OISxN=1");
-  expect(power_stage_idle_is_gate_off(POWER_STAGE_LOW_SIDE, 0) == 0,
-         "raw low-side idle does not keep an active-high driver off");
-  expect(power_stage_transition_proven_safe(POWER_STAGE_HIGH_SIDE) == 0,
-         "high side not proven safe without hardware confirmation");
-  expect(power_stage_transition_proven_safe(POWER_STAGE_LOW_SIDE) == 0,
-         "low side not proven safe");
-  expect(power_stage_hardware_confirmed() == 0, "hardware acceptance stays closed");
+  expect(power_stage_gate_off_level(POWER_STAGE_HIGH_SIDE) == POWER_STAGE_HS_GATE_OFF_LEVEL,
+         "high-side gate-off level is the HS value");
+  expect(power_stage_gate_off_level(POWER_STAGE_LOW_SIDE) == POWER_STAGE_LS_GATE_OFF_LEVEL,
+         "low-side gate-off level is the LS value");
+  if (POWER_STAGE_HS_GATE_OFF_LEVEL != POWER_STAGE_LS_GATE_OFF_LEVEL) {
+    expect(power_stage_gate_off_level(POWER_STAGE_HIGH_SIDE) !=
+           power_stage_gate_off_level(POWER_STAGE_LOW_SIDE),
+           "HS and LS levels are independent when configured differently");
+  }
+  expect(power_stage_idle_is_gate_off(POWER_STAGE_LOW_SIDE, 0) ==
+         (power_stage_timer_idle_raw(POWER_STAGE_LOW_SIDE) == POWER_STAGE_LS_GATE_OFF_LEVEL),
+         "raw low-side idle is compared against the LS level");
+
+  /* Expected result follows the confirmed semantics; both roles are
+   * attainable once the hardware flag and the per-MCU semantics are set. */
+  int hw = POWER_STAGE_HW_CONFIRMED ? 1 : 0;
+  power_stage_semantics_t sem = power_stage_confirmed_semantics();
+  int expectHs = 0, expectLs = 0;
+  if (hw && sem == POWER_STAGE_SEMANTICS_RAW_OFF_STATE) {
+    expectHs = power_stage_idle_is_gate_off(POWER_STAGE_HIGH_SIDE, 0);
+    expectLs = power_stage_idle_is_gate_off(POWER_STAGE_LOW_SIDE, 0);
+  } else if (hw && sem == POWER_STAGE_SEMANTICS_POLARITY_APPLIED) {
+    expectHs = power_stage_idle_is_gate_off(POWER_STAGE_HIGH_SIDE, 1);
+    expectLs = power_stage_idle_is_gate_off(POWER_STAGE_LOW_SIDE, 1);
+  }
+  printf("semantics=%d hw=%d expected safe: HS=%d LS=%d\n", (int)sem, hw, expectHs, expectLs);
+  expect(power_stage_transition_proven_safe(POWER_STAGE_HIGH_SIDE) == expectHs,
+         "high side matches the confirmed semantics");
+  expect(power_stage_transition_proven_safe(POWER_STAGE_LOW_SIDE) == expectLs,
+         "low side matches the confirmed semantics");
+  if (!hw) expect(power_stage_hardware_confirmed() == 0, "hardware acceptance stays closed");
 
   printf(failures ? "power_stage: %d failure(s)\n" : "power_stage: all tests passed\n", failures);
   return failures ? 1 : 0;
