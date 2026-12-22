@@ -10,6 +10,25 @@ function Find-HalStartCalls {
   return $hits
 }
 
+# Returns ORR sites that set the numeric MOE mask (0x8000) outside the MOE
+# owner functions. Function context comes from objdump labels. The AOE mask
+# 0x1000 is not distinguishable from unrelated bit operations in a stripped
+# disassembly, so AOE is covered by the source audit instead.
+function Find-MoeMaskWrites {
+  param($Lines)
+  $hits = @()
+  $fn = ''
+  foreach ($l in $Lines) {
+    if ($l -match '^[0-9a-fA-F]+\s+<([^>]+)>:') { $fn = $Matches[1]; continue }
+    if ($l -match '\borr' -and $l -match '#(32768|0x8000)\b') {
+      if ($fn -notlike 'PowerOutput_*' -and $fn -notlike 'moe_write_both*' -and $fn -ne 'FaultStopMotors') {
+        $hits += ("{0}: {1}" -f $fn, $l.Trim())
+      }
+    }
+  }
+  return $hits
+}
+
 # nm output: HAL start symbols must be absent, the MOE owner must be present.
 function Test-MoeSymbols {
   param($NmLines)

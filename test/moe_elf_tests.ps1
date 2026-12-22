@@ -25,6 +25,17 @@ Expect ((@(Find-HalStartCalls -Lines $good)).Count -eq 0) "clean disassembly acc
 Expect ((@(Find-HalStartCalls -Lines $hidden)).Count -eq 1) "hidden HAL_TIM_PWM_Start detected"
 Expect ((@(Find-HalStartCalls -Lines $hiddenN)).Count -eq 1) "hidden HAL_TIMEx_PWMN_Start detected"
 
+$numericHidden = @(
+  "08000100 <MX_TIM_Init>:",
+  " 8000102:  ea43 0300  orr.w r3, r3, #32768"
+)
+$numericOwner = @(
+  "08005918 <PowerOutput_FocStep>:",
+  " 8005920:  ea43 0300  orr.w r3, r3, #32768"
+)
+Expect ((@(Find-MoeMaskWrites -Lines $numericHidden)).Count -eq 1) "numeric MOE mask outside the owner detected"
+Expect ((@(Find-MoeMaskWrites -Lines $numericOwner)).Count -eq 0) "MOE mask inside the owner accepted"
+
 $nmGood = @("08005918 T PowerOutput_FocStep", "080043b0 T board_startup_clock_verify")
 $nmBad  = @("08005918 T PowerOutput_FocStep", "08001100 T HAL_TIM_PWM_Start")
 Expect ((@(Test-MoeSymbols -NmLines $nmGood)).Count -eq 0) "clean symbol table accepted"
@@ -70,6 +81,18 @@ Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden full-register MOE wri
 
 Add-Content $utilPath "void hidden_aoe(void) { TIM1->BDTR |= TIM_BDTR_AOE; }"
 Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden AOE write in a test copy is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
+
+Add-Content $utilPath "void hidden_aoe_num(void) { TIM1->BDTR |= 0x1000u; }"
+Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden numeric AOE write in a test copy is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
+
+Add-Content $utilPath "void hidden_moe_num(void) { TIM1->BDTR |= 0x8000u; }"
+Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden numeric MOE write in a test copy is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
+
+Add-Content $utilPath "void hidden_modify(void) { MODIFY_REG(TIM1->BDTR, 0, TIM_BDTR_MOE); }"
+Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden MODIFY_REG MOE write in a test copy is rejected"
 [IO.File]::WriteAllText($utilPath, $utilOrig)
 
 Add-Content $utilPath "void hidden_ll(void) { LL_TIM_EnableAllOutputs(TIM1); }"

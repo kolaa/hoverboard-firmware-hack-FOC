@@ -35,9 +35,15 @@ function Test-Line([string]$file, [int]$n, [string]$line) {
       }
     }
   }
-  # SET_BIT-style write to BDTR.
-  if ($line -match 'SET_BIT\s*\([^,]*BDTR' -and $line -match '(MOE|AOE)') {
-    Add-Violation "${file}:${n}: SET_BIT on BDTR: $l"
+  # SET_BIT / MODIFY_REG / WRITE_REG-style write to BDTR.
+  if ($line -match '(SET_BIT|MODIFY_REG|WRITE_REG)\s*\([^,]*BDTR') {
+    if ($line -notmatch '&=') { Add-Violation "${file}:${n}: BDTR write helper: $l" }
+  }
+  # Numeric MOE (0x8000) / AOE (0x1000) masks, unless it is a clear.
+  if ($line -match 'BDTR' -and $line -match '(0x8000|0x1000|32768|4096)' -and $line -notmatch '&=') {
+    if ($file -ne 'power_output_runtime.c') {
+      Add-Violation "${file}:${n}: numeric MOE/AOE write: $l"
+    }
   }
 
   # Forbidden enable entry points and LL/vendor equivalents.
@@ -74,7 +80,8 @@ foreach ($f in $incFiles) {
 # Drivers: same enable patterns, except the known HAL TIM implementation files.
 Get-ChildItem $drvPath -Recurse -Include *.c, *.h | ForEach-Object {
   if ($_.Name -in @('stm32f1xx_hal_tim.c', 'stm32f1xx_hal_tim_ex.c', 'stm32f1xx_hal_tim.h',
-                    'stm32f1xx_hal_tim_ex.h', 'stm32f1xx_ll_tim.h', 'stm32f103xe.h')) { return }
+                    'stm32f1xx_hal_tim_ex.h', 'stm32f1xx_ll_tim.c', 'stm32f1xx_ll_tim.h',
+                    'stm32f103xe.h')) { return }
   $n = 0
   foreach ($line in (Get-Content $_.FullName)) { $n++; Test-Line $_.Name $n $line }
 }

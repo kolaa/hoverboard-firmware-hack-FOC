@@ -24,6 +24,8 @@ $errors = @()
 $errors += Test-MoeSymbols -NmLines $nmLines
 $calls = @(Find-HalStartCalls -Lines $disasm)
 if ($calls.Count) { $errors += ("$($calls.Count) HAL PWM start call(s) in the disassembly") }
+$masks = @(Find-MoeMaskWrites -Lines $disasm)
+if ($masks.Count) { $errors += ("$($masks.Count) numeric MOE/AOE write(s) outside the owner") }
 
 if ($errors.Count) {
   foreach ($e in $errors) { Write-Host "FAIL: $e" }
