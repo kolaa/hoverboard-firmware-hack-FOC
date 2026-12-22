@@ -1,5 +1,6 @@
 # Runs all host tests of the firmware (GCC required).
-# Usage: powershell -ExecutionPolicy Bypass -File test\run_host_tests.ps1
+# Usage: powershell -ExecutionPolicy Bypass -File test\run_host_tests.ps1 [-Filter board_]
+param([string]$Filter = "")
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -22,11 +23,21 @@ $tests = @(
   @{ Name = "adc_clock_model"; Src = @();
      Test = "test/adc_clock_model_test.c"; Args = @($root) },
   @{ Name = "eeprom_host";     Src = @("Src/eeprom.c", "test/eeprom_host/flash_model.c");
-     Test = "test/eeprom_host_test.c"; Inc = @("test/hal_model") }
+     Test = "test/eeprom_host_test.c"; Inc = @("test/hal_model") },
+  # B1 profile contract, compiled once per profile.
+  @{ Name = "board_profile_st"; Src = @("Src/board_profile.c");
+     Test = "test/board_profile_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC") },
+  @{ Name = "board_profile_gd"; Src = @("Src/board_profile.c");
+     Test = "test/board_profile_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_GD_RE") },
+  @{ Name = "board_safety";    Src = @("Src/board_safety.c");
+     Test = "test/board_safety_test.c" }
 )
 
 $failed = 0
 foreach ($t in $tests) {
+  if ($Filter -and ($t.Name -notlike "*$Filter*")) { continue }
   Write-Host ("=== " + $t.Name + " ===")
   $exe = Join-Path $root ("test/" + $t.Name + "_test.exe")
   $args = @("-Wall", "-Wextra", "-I", $inc)
@@ -52,6 +63,11 @@ foreach ($t in $tests) {
 if ($failed -ne 0) {
   Write-Host "$failed test(s) failed"
   exit 1
+}
+
+if ($Filter) {
+  Write-Host "Filtered run ($Filter): done"
+  exit 0
 }
 
 # Boot journal host model (T1-T6), kept as a separate call so the five sets

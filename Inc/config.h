@@ -63,7 +63,9 @@
  * 0 - Default board type
  * 1 - Alternate board type with different pin mapping for DCLINK, Buzzer and ON/OFF, Button and Charger
 */
+#ifndef BOARD_VARIANT
 #define BOARD_VARIANT           0         // change if board with alternate pin mapping
+#endif
 // ######################## END OF BOARD VARIANT ###############################
 
 // ############################### BATTERY ###############################
