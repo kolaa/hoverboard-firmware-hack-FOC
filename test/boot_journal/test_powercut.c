@@ -358,6 +358,44 @@ static void test_verify_failure(void) {
   CHECK_EQ(r2.counter, 0u);
 }
 
+static void test_commit_readback_barrier(void) {
+  fixture_clear(&g_image);
+  fixture_write_header(&g_image, 0, 1, 0, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 1, 1, 1, 1, BOOT_COMMIT_VALUE);
+  const int slot = 2;
+  const int commit_offset = slot * BOOT_SLOT_SIZE + 30;
+
+  /* commit 0 reports success but stores a different (reachable) halfword.
+   * The pre-commit body compare cannot see this; only the final 32-byte
+   * readback of both mirrors can. */
+  setup(&g_image);
+  flash_inject_program_lie(&g_flash, 0, commit_offset, 0xA5FF);
+  boot_alloc_t r = allocate(&g_journal);
+  CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+  CHECK_EQ(r.reason, BOOT_REASON_VERIFY_FAILED);
+  CHECK(!r.valid);
+  CHECK_EQ(r.counter, 0u);
+
+  /* Same lie on commit 1 of the second mirror. */
+  setup(&g_image);
+  flash_inject_program_lie(&g_flash, 1, commit_offset, 0xA5FF);
+  r = allocate(&g_journal);
+  CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+  CHECK_EQ(r.reason, BOOT_REASON_VERIFY_FAILED);
+  CHECK(!r.valid);
+  CHECK_EQ(r.counter, 0u);
+
+  /* Read error on the final readback: the slot was read once by the scan and
+   * once by the pre-commit body compare, so the third read is the last one. */
+  setup(&g_image);
+  flash_inject_io_error_after(&g_flash, FLASH_OP_READ, 0, slot * BOOT_SLOT_SIZE, 2, 1);
+  r = allocate(&g_journal);
+  CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+  CHECK_EQ(r.reason, BOOT_REASON_IO_ERROR);
+  CHECK(!r.valid);
+  CHECK_EQ(r.counter, 0u);
+}
+
 int test_powercut_run(void) {
   int start = test_failures;
   test_basic_issuance();
@@ -366,5 +404,6 @@ int test_powercut_run(void) {
   test_output_cleared();
   test_power_cut_at_every_program16();
   test_verify_failure();
+  test_commit_readback_barrier();
   return test_failures - start;
 }

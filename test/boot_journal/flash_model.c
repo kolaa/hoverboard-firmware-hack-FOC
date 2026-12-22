@@ -24,7 +24,7 @@ static void journal_add(flash_t *f, flash_op_t op, int page, int offset, uint16_
   }
 }
 
-static bool injection_matches(const flash_t *f, flash_op_t op, int page, int offset) {
+static bool injection_matches(flash_t *f, flash_op_t op, int page, int offset) {
   if (f->fail_count <= 0 || f->fail_op != (int)op) {
     return false;
   }
@@ -32,6 +32,10 @@ static bool injection_matches(const flash_t *f, flash_op_t op, int page, int off
     return false;
   }
   if (f->fail_offset >= 0 && f->fail_offset != offset) {
+    return false;
+  }
+  if (f->fail_skip > 0) {
+    f->fail_skip--;
     return false;
   }
   return true;
@@ -213,6 +217,7 @@ void flash_clear_injections(flash_t *f) {
   f->fail_op = -1;
   f->fail_page = -1;
   f->fail_offset = -1;
+  f->fail_skip = 0;
   f->fail_count = 0;
   f->program_partial_armed = false;
   f->program_lie_armed = false;
@@ -223,6 +228,15 @@ void flash_inject_io_error(flash_t *f, flash_op_t op, int page, int offset, int 
   f->fail_op = (int)op;
   f->fail_page = page;
   f->fail_offset = offset;
+  f->fail_skip = 0;
+  f->fail_count = count;
+}
+
+void flash_inject_io_error_after(flash_t *f, flash_op_t op, int page, int offset, int skip, int count) {
+  f->fail_op = (int)op;
+  f->fail_page = page;
+  f->fail_offset = offset;
+  f->fail_skip = skip;
   f->fail_count = count;
 }
 
