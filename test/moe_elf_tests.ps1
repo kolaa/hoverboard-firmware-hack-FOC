@@ -42,14 +42,33 @@ function Invoke-Script([string]$script, [string[]]$scriptArgs) {
 
 $root = Split-Path -Parent $PSScriptRoot
 $srcAudit = Join-Path $PSScriptRoot "check_moe_sources.ps1"
-Expect ((Invoke-Script $srcAudit @("-SrcDir", (Join-Path $root "Src"))) -eq 0) "real sources pass the MOE audit"
+Expect ((Invoke-Script $srcAudit @("-SrcDir", (Join-Path $root "Src"), "-IncDir", (Join-Path $root "Inc"))) -eq 0) "real sources pass the MOE audit"
 
-# Test copy with one hidden MOE set: the check must fail.
+# Test copies with one hidden write: each form must fail the audit.
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("moe_src_" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
-Copy-Item (Join-Path $root "Src/*.c") $tmp
-Add-Content (Join-Path $tmp "util.c") "void hidden_moe(void) { TIM1->BDTR |= TIM_BDTR_MOE; }"
-Expect ((Invoke-Script $srcAudit @("-SrcDir", $tmp)) -ne 0) "hidden MOE set in a test copy is rejected"
+New-Item -ItemType Directory -Path (Join-Path $tmp "Src") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $tmp "Inc") -Force | Out-Null
+Copy-Item (Join-Path $root "Src/*.c") (Join-Path $tmp "Src")
+Copy-Item (Join-Path $root "Inc/*.h") (Join-Path $tmp "Inc")
+$utilPath = Join-Path $tmp "Src/util.c"
+$utilOrig = Get-Content $utilPath -Raw
+$testArgs = @("-SrcDir", (Join-Path $tmp "Src"), "-IncDir", (Join-Path $tmp "Inc"))
+
+Add-Content $utilPath "void hidden_moe(void) { TIM1->BDTR = TIM_BDTR_MOE; }"
+Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden full-register MOE write in a test copy is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
+
+Add-Content $utilPath "void hidden_aoe(void) { TIM1->BDTR |= TIM_BDTR_AOE; }"
+Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden AOE write in a test copy is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
+
+Add-Content $utilPath "void hidden_ll(void) { LL_TIM_EnableAllOutputs(TIM1); }"
+Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden LL enable in a test copy is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
+
+Add-Content (Join-Path $tmp "Inc/defines.h") "#define HIDDEN_MOE __HAL_TIM_MOE_ENABLE"
+Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden MOE macro in a header is rejected"
 Remove-Item $tmp -Recurse -Force
 
 $elf = Join-Path $root ".pio/build/VARIANT_USART/firmware.elf"
