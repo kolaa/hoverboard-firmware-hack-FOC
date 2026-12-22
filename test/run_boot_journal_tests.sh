@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Host boot-journal tests for Linux/GCC (reference environment).
 #
-#   ./test/run_boot_journal_tests.sh quick      # -O2, fast subset (default)
-#   ./test/run_boot_journal_tests.sh campaign   # -O2, exhaustive feasible subset
-#   ./test/run_boot_journal_tests.sh full       # -O2, plan Full; exits 3 while the
-#                                              #      program16 mask manifest is incomplete
-#   ./test/run_boot_journal_tests.sh sanitize   # ASan/UBSan build, campaign
+#   ./test/run_boot_journal_tests.sh quick          # -O2, fast subset (default)
+#   ./test/run_boot_journal_tests.sh campaign       # -O2, exhaustive feasible subset
+#   ./test/run_boot_journal_tests.sh full           # -O2, Full: suites + manifest aggregate
+#   ./test/run_boot_journal_tests.sh full-all       # -O2, run every Full segment, then aggregate
+#   ./test/run_boot_journal_tests.sh sanitize       # ASan/UBSan build, campaign
+#   ./test/run_boot_journal_tests.sh sanitize-full  # ASan/UBSan build, every Full segment
 #
-# The sanitizer run sets ASAN_OPTIONS=halt_on_error=1 and
+# Full segment files are build artifacts: a fresh checkout is INCOMPLETE until
+# full-all (or sanitize-full) has run. INCOMPLETE is never reported as PASS.
+#
+# The sanitizer runs set ASAN_OPTIONS=halt_on_error=1 and
 # UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1.
 #
 # The script fails on compiler errors, on a sanitizer diagnostic, on a missing
@@ -44,8 +48,8 @@ fi
 "$CC" --version | head -n 1
 mkdir -p "$OUT"
 
-# Runs one profile and rejects a run that silently reported no suites, skipped
-# tests, or passed without RESULT PASS.
+# Runs one profile and rejects a run that silently reported no suites or
+# passed without RESULT PASS.
 run_profile() {
   local exe="$1"
   local profile="$2"
@@ -56,10 +60,6 @@ run_profile() {
   suites=$(grep -c 'failure(s)' "$log" || true)
   if [ "$suites" -lt 5 ]; then
     echo "INCOMPLETE: only $suites suites reported"
-    return 4
-  fi
-  if ! grep -q 'SKIPPED: 0' "$log"; then
-    echo "INCOMPLETE: skipped tests are not allowed"
     return 4
   fi
   if [ "$rc" -eq 0 ] && ! grep -q 'RESULT PASS' "$log"; then
@@ -114,6 +114,51 @@ EOF
   return 0
 }
 
+build_sanitized() {
+  local flags=(-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all)
+  "$CC" -std=c11 "${flags[@]}" -Wall -Wextra -Werror "${INC[@]}" "${SRC[@]}" -o "$OUT/runner_san"
+}
+
+# Runs every Full segment, optionally in parallel, collects exit codes and
+# sanitizer diagnostics, then aggregates. Never reports a partial run as PASS.
+run_sanitized_full() {
+  local n="${FULL_SEGMENTS:-64}"
+  local par="${FULL_PARALLEL:-4}"
+  local fail=0
+  local batch=0
+  rm -f "$OUT"/san_seg_*.rc "$OUT"/san_seg_*.log
+  export ASAN_OPTIONS=halt_on_error=1
+  export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+  for ((i = 0; i < n; i++)); do
+    (
+      "$OUT/runner_san" Full "$i" "$n" > "$OUT/san_seg_$i.log" 2>&1
+      echo $? > "$OUT/san_seg_$i.rc"
+    ) &
+    batch=$((batch + 1))
+    if [ "$batch" -ge "$par" ]; then
+      wait
+      batch=0
+    fi
+  done
+  wait
+  unset ASAN_OPTIONS UBSAN_OPTIONS
+  for ((i = 0; i < n; i++)); do
+    if [ ! -f "$OUT/san_seg_$i.rc" ] || [ "$(cat "$OUT/san_seg_$i.rc")" -ne 0 ]; then
+      echo "segment $i failed under sanitizers"
+      fail=1
+    fi
+    if grep -Eq 'AddressSanitizer|runtime error|UndefinedBehaviorSanitizer' "$OUT/san_seg_$i.log"; then
+      echo "sanitizer diagnostic in segment $i"
+      fail=1
+    fi
+  done
+  if [ "$fail" -ne 0 ]; then
+    echo "SANITIZED FULL: FAIL"
+    return 1
+  fi
+  "$OUT/runner_san" Full aggregate "$n"
+}
+
 case "$MODE" in
   quick)
     build_and_run Quick
@@ -134,8 +179,7 @@ case "$MODE" in
     ;;
   sanitize)
     check_sanitizers || exit $?
-    flags=(-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all)
-    "$CC" -std=c11 "${flags[@]}" -Wall -Wextra -Werror "${INC[@]}" "${SRC[@]}" -o "$OUT/runner_san" || exit 1
+    build_sanitized || exit 1
     log="$OUT/run_sanitize.txt"
     export ASAN_OPTIONS=halt_on_error=1
     export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
@@ -148,8 +192,13 @@ case "$MODE" in
     fi
     exit "$rc"
     ;;
+  sanitize-full)
+    check_sanitizers || exit $?
+    build_sanitized || exit 1
+    run_sanitized_full
+    ;;
   *)
-    echo "usage: $0 [quick|campaign|full|sanitize]"
+    echo "usage: $0 [quick|campaign|full|full-all|sanitize|sanitize-full]"
     exit 2
     ;;
 esac

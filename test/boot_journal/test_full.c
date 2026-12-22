@@ -150,6 +150,15 @@ static uint32_t manifest_hash(const full_fixture_t *m, int count, uint32_t total
     for (int b = 0; b < 4; b++) {
       h = (h ^ ((v >> (8 * b)) & 0xFF)) * 16777619u;
     }
+    /* Bind every captured operation (kind, page, offset, value): a changed
+     * build or op sequence invalidates old segment checkpoints. */
+    h = (h ^ (uint32_t)m[i].op_count) * 16777619u;
+    for (int k = 0; k < m[i].op_count; k++) {
+      h = (h ^ (uint32_t)m[i].ops[k].kind) * 16777619u;
+      h = (h ^ (uint32_t)m[i].ops[k].page) * 16777619u;
+      h = (h ^ (uint32_t)m[i].ops[k].offset) * 16777619u;
+      h = (h ^ (uint32_t)m[i].ops[k].value) * 16777619u;
+    }
   }
   for (int b = 0; b < 4; b++) {
     h = (h ^ ((total >> (8 * b)) & 0xFF)) * 16777619u;

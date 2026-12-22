@@ -5,7 +5,6 @@
 #include <stdio.h>
 
 extern int test_failures;
-extern int test_skipped;
 /* Set by the runner profile: false for Quick, true for the exhaustive Campaign. */
 extern bool g_exhaustive;
 

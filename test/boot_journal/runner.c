@@ -23,7 +23,6 @@ int test_campaign_run(void);
 int test_full_main(int argc, char **argv);
 
 int test_failures = 0;
-int test_skipped = 0;
 bool g_exhaustive = false;
 
 int main(int argc, char **argv) {
@@ -68,7 +67,6 @@ int main(int argc, char **argv) {
     printf("RESULT FAIL (%d)\n", failed);
     return 1;
   }
-  printf("SKIPPED: %d\n", test_skipped);
   if (full) {
     /* Exhaustive per-trace manifest; exits 3 while not fully covered. */
     return test_full_main(0, NULL);
