@@ -33,6 +33,7 @@ typedef struct {
   uint32_t pin;
   uint32_t odr;      /* ODR at the moment HAL_GPIO_Init was called */
   int written;       /* HAL_GPIO_WritePin was called for this pin before Init */
+  int moe;           /* any timer had MOE set at that moment */
 } GpioInitEvent;
 
 static GpioInitEvent gpioInits[MAX_GPIO_INITS];
@@ -47,6 +48,11 @@ static int gpio_port_index(GPIO_TypeDef *p) {
 }
 
 int model_gpio_init_count(void) { return gpioInitCount; }
+
+int model_gpio_init_moe(int i) {
+  if (i < 0 || i >= gpioInitCount) return -1;
+  return gpioInits[i].moe;
+}
 
 int model_gpio_init_entry(int i, int *port, uint32_t *pin, uint32_t *odr, int *written) {
   if (i < 0 || i >= gpioInitCount) return 0;
@@ -128,6 +134,14 @@ int model_forbidden_moe_fronts(void) {
 
 int model_last_front_authorized(void) {
   return frontCount > 0 ? fronts[frontCount - 1].authorized : 0;
+}
+
+void model_timer_update_event(TIM_TypeDef *tim) {
+  tim->CCR1_active = tim->CCR1;
+  tim->CCR2_active = tim->CCR2;
+  tim->CCR3_active = tim->CCR3;
+  tim->CCR4_active = tim->CCR4;
+  tim->SR |= TIM_SR_UIF;
 }
 
 void model_tim_moe_enable(TIM_HandleTypeDef *htim) {
@@ -222,6 +236,7 @@ HAL_StatusTypeDef HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init
     gpioInits[gpioInitCount].pin = GPIO_Init->Pin;
     gpioInits[gpioInitCount].odr = (GPIOx->ODR & GPIO_Init->Pin) ? 1u : 0u;
     gpioInits[gpioInitCount].written = (gpioWritten[pi] & GPIO_Init->Pin) ? 1 : 0;
+    gpioInits[gpioInitCount].moe = ((TIM1->BDTR | TIM8->BDTR) & TIM_BDTR_MOE) ? 1 : 0;
     gpioInitCount++;
   }
   return HAL_OK;

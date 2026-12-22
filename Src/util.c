@@ -116,6 +116,7 @@ volatile uint32_t lastValidCommandTick  = 0;  // last validated command received
 volatile uint32_t validCommandCounter   = 0;  // incremented for every validated command
 volatile uint8_t  controlTimeoutLatched = 0;  // control timeout occurred: neutral required to re-arm
 volatile uint8_t  buttonInhibit         = 0;  // power button sequence in progress
+volatile uint32_t armIntentGeneration   = 0;  // logical ARM intent, fences old MOE requests
 
 volatile uint32_t uartErrorCount     = 0;  // UART hardware errors (ORE/FE/NE/PE, DMA)
 volatile uint32_t checksumErrorCount = 0;  // frames rejected because of a bad checksum
@@ -1329,9 +1330,9 @@ static void armTxPush(ArmTxQueue *q, const SerialArmStatus *s) {
 }
 
 static uint8_t armStateNow(void) {
-  if (enable)       return ARM_STATE_ARMED;
-  if (armRequested) return ARM_STATE_WAIT_NEUTRAL;
-  return ARM_STATE_DISARMED;
+  /* ARMED only after the MOE owner confirmed the current generation; while it
+   * is preparing the answer stays WAIT_NEUTRAL. */
+  return power_output_arm_status(enable, armRequested, PowerOutput_Armed());
 }
 
 static void sendArmStatus(uint8_t state, uint8_t command, uint8_t result, uint8_t reason,
@@ -1414,14 +1415,16 @@ static void handleArmCommand(SerialArmCommand *cmd) {
   ArmDecision dec = ArmSession_Handle(&armSession, &req);
 
   if (dec.disarm) {
-    /* Idempotent, also for a stale DISARM: invalidate the permission first,
-     * then clear both outputs. */
+    /* Idempotent, also for a stale DISARM: fence the intent, invalidate the
+     * permission, then clear both outputs. */
     armRequested = 0;
     enable = 0;
+    armIntentGeneration++;
     PowerOutput_Revoke();
     armCmdLast = ARM_CMD_DISARM;
   } else if (dec.armGranted) {
     armRequested = 1;
+    armIntentGeneration++;             // a new logical ARM intent
     armCmdLast   = ARM_CMD_ARM;
     resetNeutralConfirmation();          // renewed neutral confirmation after ARM
   }

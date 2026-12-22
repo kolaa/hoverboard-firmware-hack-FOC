@@ -11,7 +11,9 @@
 
 void PowerOutput_Init(void);
 
-/* Main loop: publish / revoke the permission. */
+/* Main loop: publish the logical ARM intent, then publish / revoke the
+ * hardware permission. */
+void PowerOutput_SetArmGeneration(uint32_t gen);
 void PowerOutput_Request(void);
 void PowerOutput_Revoke(void);
 
@@ -26,8 +28,10 @@ void PowerOutput_KeepOff(void);
 void PowerOutput_FaultTerminal(void);
 
 int PowerOutput_Armed(void);
+power_off_cause_t PowerOutput_OffCause(void);
 uint32_t PowerOutput_Generation(void);
-uint32_t PowerOutput_MaxMoeGapCycles(void);
+uint32_t PowerOutput_MaxMoeGapCycles(void);      /* on direction, two writes */
+uint32_t PowerOutput_MaxMoeOffGapCycles(void);   /* off direction, two writes */
 
 /* Called at the end of the FOC interrupt with fresh inputs. */
 void PowerOutput_FocStep(const power_output_inputs_t *in);

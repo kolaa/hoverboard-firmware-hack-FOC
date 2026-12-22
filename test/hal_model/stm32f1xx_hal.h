@@ -31,6 +31,7 @@ extern DWT_Type host_dwt;
 #define DWT (&host_dwt)
 
 #define TIM_SR_UIF 0x00000001u
+#define TIM_SR_BIF 0x00000080u
 
 typedef enum {
   HAL_OK = 0,
@@ -50,8 +51,12 @@ typedef enum {
 typedef struct {
   uint32_t CR1, CR2, SMCR, DIER, SR, EGR, CCMR1, CCMR2, CCER;
   uint32_t CNT, PSC, ARR, RCR, CCR1, CCR2, CCR3, CCR4;
+  uint32_t CCR1_active, CCR2_active, CCR3_active, CCR4_active;  /* after UEV */
   uint32_t BDTR, DCR, DMAR;
 } TIM_TypeDef;
+
+/* Emulate an update event: preloaded CCRs become active and UIF is set. */
+void model_timer_update_event(TIM_TypeDef *tim);
 
 typedef struct {
   uint32_t CR1, CR2, SR, DR;
@@ -555,6 +560,7 @@ HAL_StatusTypeDef HAL_FLASH_Lock(void);
 /* GPIO init trace (hal_model.c) */
 int model_gpio_init_count(void);
 int model_gpio_init_entry(int i, int *port, uint32_t *pin, uint32_t *odr, int *written);
+int model_gpio_init_moe(int i);
 
 /* MOE model hooks (hal_model.c) */
 void model_reset(void);

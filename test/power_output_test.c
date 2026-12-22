@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "power_output.h"
+#include "arm_session.h"
 
 static int failures;
 
@@ -14,6 +15,12 @@ static void expect(int cond, const char *what) {
   } else {
     printf("ok:   %s\n", what);
   }
+}
+
+static uint32_t armSeq;
+static uint32_t arm_request(power_output_t *p) {
+  power_output_set_arm_generation(p, ++armSeq);
+  return power_output_request(p);
 }
 
 static power_output_inputs_t valid_inputs(void) {
@@ -56,7 +63,7 @@ int main(void) {
   power_output_init(&p);
   in = valid_inputs();
   in.calibrationDone = 0;
-  (void)power_output_request(&p);
+  (void)arm_request(&p);
   expect(power_output_step(&p, &in, p.generation, 1, 1) == POWER_OUTPUT_INHIBIT,
          "M02: a request during calibration is inhibited");
   expect(power_output_state(&p) == POWER_OUTPUT_IDLE, "M02: calibration revokes the request");
@@ -64,7 +71,7 @@ int main(void) {
   /* M03: first enable only after preparation and both timer boundaries. */
   power_output_init(&p);
   in = valid_inputs();
-  uint32_t gen = power_output_request(&p);
+  uint32_t gen = arm_request(&p);
   expect(power_output_step(&p, &in, gen, 1, 0) == POWER_OUTPUT_PREPARE, "M03: one boundary is not enough");
   power_output_mark_armed(&p, gen);
   expect(!power_output_is_armed(&p), "M03: no premature ARMED");
@@ -77,12 +84,12 @@ int main(void) {
   /* M04: a revoke between stages invalidates the old generation, including a
    * request masked by a pending IRQ. */
   power_output_init(&p);
-  gen = power_output_request(&p);
+  gen = arm_request(&p);
   (void)power_output_step(&p, &in, gen, 1, 0);
   power_output_revoke(&p);
   expect(power_output_step(&p, &in, gen, 1, 1) == POWER_OUTPUT_INHIBIT,
          "M04: stale generation after revoke is rejected");
-  uint32_t gen2 = power_output_request(&p);
+  uint32_t gen2 = arm_request(&p);
   expect(gen2 != gen, "M04: a new request has a new generation");
   expect(power_output_step(&p, &in, gen2, 0, 1) == POWER_OUTPUT_PREPARE, "M04: new request prepares");
   power_output_revoke(&p);   /* simulated pending IRQ wins the boundary */
@@ -92,7 +99,7 @@ int main(void) {
 
   /* M05: current chopping is immediate; re-enable needs a repeated recheck. */
   power_output_init(&p);
-  gen = power_output_request(&p);
+  gen = arm_request(&p);
   (void)power_output_step(&p, &in, gen, 1, 1);   /* write safe CCRs */
   (void)power_output_step(&p, &in, gen, 1, 1);   /* both boundaries seen */
   power_output_mark_armed(&p, gen);
@@ -118,7 +125,7 @@ int main(void) {
    * Neutral is only a request precondition. */
   power_output_init(&p);
   in = valid_inputs();
-  gen = power_output_request(&p);
+  gen = arm_request(&p);
   (void)power_output_step(&p, &in, gen, 1, 1);
   (void)power_output_step(&p, &in, gen, 1, 1);
   power_output_mark_armed(&p, gen);
@@ -131,7 +138,7 @@ int main(void) {
   /* Neutral missing before confirmation: never arms, but is not a hard fault. */
   power_output_init(&p);
   in = valid_inputs();
-  gen = power_output_request(&p);
+  gen = arm_request(&p);
   in.neutralFresh = 0;
   expect(power_output_step(&p, &in, gen, 1, 1) == POWER_OUTPUT_PREPARE, "no neutral: preparing only");
   expect(power_output_step(&p, &in, gen, 1, 1) == POWER_OUTPUT_PREPARE, "no neutral: no confirm");
@@ -149,7 +156,7 @@ int main(void) {
   for (int i = 0; i < 7; i++) {
     power_output_init(&p);
     in = valid_inputs();
-    gen = power_output_request(&p);
+    gen = arm_request(&p);
     (void)power_output_step(&p, &in, gen, 1, 1);
     (void)power_output_step(&p, &in, gen, 1, 1);
     power_output_mark_armed(&p, gen);
@@ -168,6 +175,54 @@ int main(void) {
     expect(power_output_step(&p, &in, gen, 1, 1) == POWER_OUTPUT_INHIBIT, msg);
     expect(power_output_state(&p) == POWER_OUTPUT_IDLE, "M06: state returns to IDLE");
   }
+
+  /* Transpotter: analog control has no neutral, a fresh frame is equivalent. */
+  power_output_init(&p);
+  in = valid_inputs();
+  in.neutralFresh = 1;
+  gen = arm_request(&p);
+  (void)power_output_step(&p, &in, gen, 1, 1);
+  (void)power_output_step(&p, &in, gen, 1, 1);
+  power_output_mark_armed(&p, gen);
+  expect(power_output_is_armed(&p), "Transpotter can reach ARMED after a valid request");
+
+  /* ARM lifecycle: the request is bound to one logical ARM intent. */
+  power_output_init(&p);
+  in = valid_inputs();
+  power_output_set_arm_generation(&p, 5);
+  gen = power_output_request(&p);
+  expect(gen != 0, "intent 5 request accepted");
+  power_output_revoke(&p);
+  power_output_set_arm_generation(&p, 5);   /* same intent again: no-op */
+  expect(power_output_request(&p) == 0, "the same ARM intent cannot be re-requested after revoke");
+  expect(power_output_step(&p, &in, gen, 1, 1) == POWER_OUTPUT_INHIBIT, "revoked intent decision rejected");
+
+  power_output_set_arm_generation(&p, 6);
+  uint32_t gen6 = power_output_request(&p);
+  expect(gen6 != 0 && gen6 != gen, "a new ARM intent gets a new permission");
+
+  /* A new intent supersedes a pending request. */
+  power_output_set_arm_generation(&p, 7);
+  expect(power_output_state(&p) == POWER_OUTPUT_IDLE, "new intent revokes the pending request");
+  expect(power_output_step(&p, &in, gen6, 1, 1) == POWER_OUTPUT_INHIBIT, "superseded decision rejected");
+
+  /* Generation exhaustion is refused, never wrapped. */
+  power_output_init(&p);
+  power_output_set_arm_generation(&p, 8);
+  p.generation = 0xFFFFFFFFu;
+  expect(power_output_request(&p) == 0, "exhausted generation space refused");
+  expect(p.exhausted == 1, "exhaustion is recorded");
+
+  /* B2-12: deadline with reserve. */
+  expect(power_output_deadline_ok(1000, 4000, 200) == 1, "deadline with margin accepted");
+  expect(power_output_deadline_ok(3800, 4000, 200) == 1, "exact margin boundary accepted");
+  expect(power_output_deadline_ok(3801, 4000, 200) == 0, "over the reserved margin rejected");
+  expect(power_output_deadline_ok(0, 200, 200) == 0, "zero margin rejected");
+
+  /* B2-01: the reported ARM state waits for the owner. */
+  expect(power_output_arm_status(1, 1, 0) == ARM_STATE_WAIT_NEUTRAL, "ARM status waits while preparing");
+  expect(power_output_arm_status(1, 1, 1) == ARM_STATE_ARMED, "ARM status armed after confirmation");
+  expect(power_output_arm_status(0, 0, 0) == ARM_STATE_DISARMED, "ARM status disarmed without a request");
 
   printf(failures ? "power_output: %d failure(s)\n" : "power_output: all tests passed\n", failures);
   return failures ? 1 : 0;

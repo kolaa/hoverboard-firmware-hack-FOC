@@ -83,6 +83,7 @@ extern volatile uint32_t validCommandCounter;  // number of validated commands (
 extern volatile uint8_t  controlTimeoutLatched; // control timeout occurred: neutral required to re-arm
 extern volatile uint8_t  buttonInhibit;         // power button sequence in progress: no motor arming
 extern volatile uint8_t  armRequested;          // explicit ARM received (REQUIRE_EXPLICIT_ARM)
+extern volatile uint32_t armIntentGeneration;    // logical ARM intent for the MOE owner
 void sendArmStateIfChanged(void);
 void armStatusService(void);
 extern volatile uint32_t uartErrorCount;        // UART hardware error counter

@@ -450,8 +450,15 @@ void MX_GPIO_Init(void) {
   GPIO_InitStruct.Pin = GPIO_PIN_2;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
   #endif
+}
 
-  GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+/* Bridge pins are switched to their alternate function only after the timer
+ * protective fields (MOE=0, AOE=0, dead time, polarity, idle state) are set. */
+void MX_BridgeGPIO_AF_Init(void) {
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+  GPIO_InitStruct.Mode  = GPIO_MODE_AF_PP;
+  GPIO_InitStruct.Pull  = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
 
   GPIO_InitStruct.Pin = LEFT_TIM_UH_PIN;
   HAL_GPIO_Init(LEFT_TIM_UH_PORT, &GPIO_InitStruct);

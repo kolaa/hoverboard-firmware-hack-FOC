@@ -10,7 +10,9 @@ extern volatile int pwmr;
 extern uint8_t enable;
 
 static power_output_t g;
-static uint32_t maxMoeGapCycles;
+static uint32_t maxMoeOnGapCycles;
+static uint32_t maxMoeOffGapCycles;
+static uint8_t terminalMoeFault;
 
 static uint32_t primask_save(void) {
   uint32_t primask = __get_PRIMASK();
@@ -30,12 +32,34 @@ static int moe_write_both(int on) {
     LEFT_TIM->BDTR  |= TIM_BDTR_MOE;
     uint32_t t1 = DWT->CYCCNT;
     uint32_t gap = t1 - t0;
-    if (gap > maxMoeGapCycles) maxMoeGapCycles = gap;
+    if (gap > maxMoeOnGapCycles) maxMoeOnGapCycles = gap;
     return ((RIGHT_TIM->BDTR & TIM_BDTR_MOE) != 0) && ((LEFT_TIM->BDTR & TIM_BDTR_MOE) != 0);
   }
   RIGHT_TIM->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  uint32_t t0 = DWT->CYCCNT;
   LEFT_TIM->BDTR  &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  uint32_t gap = DWT->CYCCNT - t0;
+  if (gap > maxMoeOffGapCycles) maxMoeOffGapCycles = gap;
   return ((RIGHT_TIM->BDTR & TIM_BDTR_MOE) == 0) && ((LEFT_TIM->BDTR & TIM_BDTR_MOE) == 0);
+}
+
+/* Clear both bridges; if the readback refuses, escalate to disconnecting the
+ * outputs and stopping the counters. A persistent failure is terminal. */
+static int moe_force_off(void) {
+  if (moe_write_both(0)) return 1;
+  for (int i = 0; i < 2; i++) {
+    if (moe_write_both(0)) return 1;
+  }
+  RIGHT_TIM->CCER = 0;
+  LEFT_TIM->CCER = 0;
+  RIGHT_TIM->CR1 &= ~TIM_CR1_CEN;
+  LEFT_TIM->CR1 &= ~TIM_CR1_CEN;
+  RIGHT_TIM->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  LEFT_TIM->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  if (moe_write_both(0)) return 1;
+  terminalMoeFault = 1;
+  board_safety_latch(BOARD_DIAG_OUTPUT_INHIBIT);
+  return 0;
 }
 
 static void write_safe_ccrs(void) {
@@ -51,21 +75,31 @@ static void write_zero_ccrs(void) {
 
 void PowerOutput_Init(void) {
   power_output_init(&g);
-  maxMoeGapCycles = 0;
+  maxMoeOnGapCycles = 0;
+  maxMoeOffGapCycles = 0;
+  terminalMoeFault = 0;
   uint32_t primask = primask_save();
-  moe_write_both(0);
+  (void)moe_force_off();
+  primask_restore(primask);
+}
+
+void PowerOutput_SetArmGeneration(uint32_t gen) {
+  uint32_t primask = primask_save();
+  power_output_set_arm_generation(&g, gen);
   primask_restore(primask);
 }
 
 void PowerOutput_Request(void) {
-  if (board_safety_outputs_inhibited()) return;
-  power_output_request(&g);
+  if (board_safety_outputs_inhibited() || terminalMoeFault) return;
+  uint32_t primask = primask_save();
+  (void)power_output_request(&g);
+  primask_restore(primask);
 }
 
 void PowerOutput_Revoke(void) {
   uint32_t primask = primask_save();
   power_output_revoke(&g);
-  moe_write_both(0);
+  (void)moe_force_off();
   write_zero_ccrs();
   pwml = 0;
   pwmr = 0;
@@ -75,13 +109,13 @@ void PowerOutput_Revoke(void) {
 void PowerOutput_Inhibit(void) {
   uint32_t primask = primask_save();
   power_output_revoke(&g);
-  moe_write_both(0);
+  (void)moe_force_off();
   primask_restore(primask);
 }
 
 void PowerOutput_KeepOff(void) {
   uint32_t primask = primask_save();
-  moe_write_both(0);
+  (void)moe_force_off();
   primask_restore(primask);
 }
 
@@ -102,10 +136,33 @@ void PowerOutput_FaultTerminal(void) {
 }
 
 int PowerOutput_Armed(void) { return power_output_is_armed(&g); }
+power_off_cause_t PowerOutput_OffCause(void) { return power_output_off_cause(&g); }
 uint32_t PowerOutput_Generation(void) { return g.generation; }
-uint32_t PowerOutput_MaxMoeGapCycles(void) { return maxMoeGapCycles; }
+uint32_t PowerOutput_MaxMoeGapCycles(void) { return maxMoeOnGapCycles; }
+uint32_t PowerOutput_MaxMoeOffGapCycles(void) { return maxMoeOffGapCycles; }
 
 void PowerOutput_FocStep(const power_output_inputs_t *in) {
+  /* AOE must never be set: nobody is allowed to hand the bridges back to the
+   * timer automatically. */
+  if (((RIGHT_TIM->BDTR | LEFT_TIM->BDTR) & TIM_BDTR_AOE) != 0) {
+    power_output_note_unexpected(&g, POWER_OFF_CAUSE_HARDWARE_FAULT);
+    (void)moe_force_off();
+    return;
+  }
+
+  /* An MOE loss while ARMED is only expected after a current-limit chop.
+   * Anything else may be a hardware protective trip: latch and never resume. */
+  int rightOn = (RIGHT_TIM->BDTR & TIM_BDTR_MOE) != 0;
+  int leftOn  = (LEFT_TIM->BDTR  & TIM_BDTR_MOE) != 0;
+  if (g.state == POWER_OUTPUT_ARMED && (!rightOn || !leftOn) &&
+      power_output_off_cause(&g) != POWER_OFF_CAUSE_CURRENT_LIMIT) {
+    int hwBreak = ((RIGHT_TIM->SR | LEFT_TIM->SR) & TIM_SR_BIF) ? 1 : 0;
+    power_output_note_unexpected(&g, hwBreak ? POWER_OFF_CAUSE_HARDWARE_FAULT
+                                            : POWER_OFF_CAUSE_UNEXPECTED);
+    (void)moe_force_off();
+    return;
+  }
+
   uint8_t rightUpdate = 0, leftUpdate = 0;
   if (RIGHT_TIM->SR & TIM_SR_UIF) { rightUpdate = 1; RIGHT_TIM->SR = (uint16_t)~TIM_SR_UIF; }
   if (LEFT_TIM->SR  & TIM_SR_UIF) { leftUpdate  = 1; LEFT_TIM->SR  = (uint16_t)~TIM_SR_UIF; }
@@ -116,7 +173,7 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
   if (board_safety_outputs_inhibited()) {
     uint32_t primask = primask_save();
     power_output_revoke(&g);
-    moe_write_both(0);
+    (void)moe_force_off();
     write_zero_ccrs();
     primask_restore(primask);
     return;
@@ -125,7 +182,7 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
   switch (action) {
     case POWER_OUTPUT_INHIBIT: {
       uint32_t primask = primask_save();
-      moe_write_both(0);
+      (void)moe_force_off();
       if (g.state == POWER_OUTPUT_IDLE) write_zero_ccrs();
       primask_restore(primask);
       break;
@@ -135,7 +192,7 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
       pwmr = 0;
       write_safe_ccrs();
       uint32_t primask = primask_save();
-      moe_write_both(0);
+      (void)moe_force_off();
       primask_restore(primask);
       break;
     }
@@ -149,14 +206,18 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
         pwml = 0;
         pwmr = 0;
         write_safe_ccrs();
-        if (moe_write_both(1) && power_output_generation_is_current(&g, gen)) {
+        int wrote = moe_write_both(1);
+        if (wrote && power_output_moe_readback_ok(1,
+                (RIGHT_TIM->BDTR & TIM_BDTR_MOE) != 0,
+                (LEFT_TIM->BDTR & TIM_BDTR_MOE) != 0) &&
+            power_output_generation_is_current(&g, gen)) {
           power_output_mark_armed(&g, gen);
         } else {
-          moe_write_both(0);
+          (void)moe_force_off();
           power_output_revoke(&g);
         }
       } else {
-        moe_write_both(0);
+        (void)moe_force_off();
       }
       primask_restore(primask);
       break;
@@ -164,15 +225,18 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
     case POWER_OUTPUT_HOLD: {
       /* After a current-limit chop the predicate has been rechecked; the
        * owner may restore MOE for the same generation. Never for a stale one. */
-      if (((RIGHT_TIM->BDTR & TIM_BDTR_MOE) == 0) || ((LEFT_TIM->BDTR & TIM_BDTR_MOE) == 0)) {
+      if (!rightOn || !leftOn) {
         uint32_t primask = primask_save();
         if (power_output_generation_is_current(&g, gen) &&
+            power_output_off_cause(&g) == POWER_OFF_CAUSE_CURRENT_LIMIT &&
             !board_safety_outputs_inhibited()) {
           int ok = moe_write_both(1);
-          if (!ok || !power_output_moe_readback_ok(1,
+          if (ok && power_output_moe_readback_ok(1,
                   (RIGHT_TIM->BDTR & TIM_BDTR_MOE) != 0,
                   (LEFT_TIM->BDTR & TIM_BDTR_MOE) != 0)) {
-            moe_write_both(0);
+            power_output_note_restored(&g);
+          } else {
+            (void)moe_force_off();
             power_output_revoke(&g);
           }
         }

@@ -1,50 +1,101 @@
 #include "power_output.h"
+#include "arm_session.h"
 
-void power_output_init(power_output_t *p) {
-  p->state = POWER_OUTPUT_IDLE;
-  p->generation = 0;
-  p->armedGeneration = 0;
-  p->prepared = 0;
-  p->sawRightUpdate = 0;
-  p->sawLeftUpdate = 0;
-  p->chopping = 0;
-  p->goodFrames = 0;
-  p->rejects = 0;
-  p->enables = 0;
-  p->revokes = 0;
-}
-
-uint32_t power_output_request(power_output_t *p) {
-  if (p->state == POWER_OUTPUT_IDLE) {
-    p->generation++;
-    p->state = POWER_OUTPUT_PREPARING;
-    p->prepared = 0;
-    p->sawRightUpdate = 0;
-    p->sawLeftUpdate = 0;
-    p->chopping = 0;
-    p->goodFrames = 0;
+static void revoke_internal(power_output_t *p) {
+  if (p->offCause == POWER_OFF_CAUSE_NONE || p->offCause == POWER_OFF_CAUSE_CURRENT_LIMIT) {
+    p->offCause = POWER_OFF_CAUSE_REVOKED;
   }
-  return p->generation;
-}
-
-void power_output_revoke(power_output_t *p) {
+  if (p->armGeneration > p->revokedThrough) p->revokedThrough = p->armGeneration;
   if (p->state != POWER_OUTPUT_IDLE || p->chopping) {
-    p->generation++;          /* invalidate every outstanding decision */
+    if (p->generation != 0xFFFFFFFFu) p->generation++;   /* invalidate decisions */
     p->revokes++;
   }
   p->state = POWER_OUTPUT_IDLE;
   p->chopping = 0;
   p->goodFrames = 0;
   p->prepared = 0;
+  p->armBound = 0;
+}
+
+power_off_cause_t power_output_off_cause(const power_output_t *p) {
+  return (power_off_cause_t)p->offCause;
+}
+
+void power_output_note_unexpected(power_output_t *p, power_off_cause_t cause) {
+  revoke_internal(p);
+  p->offCause = (uint8_t)cause;   /* keep the specific terminal cause */
+}
+
+void power_output_note_restored(power_output_t *p) {
+  if (p->state == POWER_OUTPUT_ARMED) p->offCause = POWER_OFF_CAUSE_NONE;
+}
+
+void power_output_init(power_output_t *p) {
+  p->state = POWER_OUTPUT_IDLE;
+  p->generation = 0;
+  p->armedGeneration = 0;
+  p->armGeneration = 0;
+  p->requestArmGeneration = 0;
+  p->revokedThrough = 0;
+  p->armBound = 0;
+  p->exhausted = 0;
+  p->prepared = 0;
+  p->sawRightUpdate = 0;
+  p->sawLeftUpdate = 0;
+  p->chopping = 0;
+  p->offCause = POWER_OFF_CAUSE_NONE;
+  p->goodFrames = 0;
+  p->rejects = 0;
+  p->enables = 0;
+  p->revokes = 0;
+}
+
+void power_output_set_arm_generation(power_output_t *p, uint32_t gen) {
+  if (gen <= p->armGeneration) return;   /* monotonic: stale intents are ignored */
+  /* A new logical ARM intent supersedes a pending/armed request. The old one
+   * is fenced so it can never be applied again. */
+  if (p->armBound) revoke_internal(p);
+  p->armGeneration = gen;
+}
+
+uint32_t power_output_request(power_output_t *p) {
+  if (p->state != POWER_OUTPUT_IDLE) {
+    /* Idempotent only for the same ARM intent. */
+    return (p->armBound && p->requestArmGeneration == p->armGeneration) ? p->generation : 0;
+  }
+  if (p->armGeneration == 0 || p->armGeneration <= p->revokedThrough) return 0;
+  if (p->generation == 0xFFFFFFFFu) { p->exhausted = 1; return 0; }
+  p->generation++;
+  p->state = POWER_OUTPUT_PREPARING;
+  p->armBound = 1;
+  p->requestArmGeneration = p->armGeneration;
+  p->prepared = 0;
+  p->sawRightUpdate = 0;
+  p->sawLeftUpdate = 0;
+  p->chopping = 0;
+  p->goodFrames = 0;
+  return p->generation;
+}
+
+void power_output_revoke(power_output_t *p) {
+  revoke_internal(p);
 }
 
 int power_output_generation_is_current(const power_output_t *p, uint32_t gen) {
-  return gen == p->generation;
+  return p->armBound && p->armGeneration > p->revokedThrough && gen == p->generation;
 }
 
 int power_output_is_armed(const power_output_t *p) { return p->state == POWER_OUTPUT_ARMED; }
 
 power_output_state_t power_output_state(const power_output_t *p) { return p->state; }
+
+/* The ROS ARM state may only say ARMED once the MOE owner confirmed the
+ * current generation. During preparation it reports WAIT_NEUTRAL. */
+uint8_t power_output_arm_status(uint8_t enable, uint8_t armRequested, int ownerArmed) {
+  if (enable && ownerArmed) return ARM_STATE_ARMED;
+  if (enable || armRequested) return ARM_STATE_WAIT_NEUTRAL;
+  return ARM_STATE_DISARMED;
+}
 
 /* Neutral is a REQUEST precondition, not a running condition: once the enable
  * is confirmed a non-neutral command must not revoke it. */
@@ -55,26 +106,20 @@ static int hard_ok(const power_output_inputs_t *in) {
 
 power_output_action_t power_output_step(power_output_t *p, const power_output_inputs_t *in,
                                         uint32_t gen, uint8_t rightUpdate, uint8_t leftUpdate) {
-  if (gen != p->generation) {
+  if (gen != p->generation || !p->armBound || p->armGeneration <= p->revokedThrough) {
     p->rejects++;
     return POWER_OUTPUT_INHIBIT;        /* stale decision, never apply it */
   }
 
   if (!hard_ok(in)) {
-    if (p->state != POWER_OUTPUT_IDLE || p->chopping) {
-      p->generation++;
-      p->revokes++;
-    }
-    p->state = POWER_OUTPUT_IDLE;
-    p->chopping = 0;
-    p->goodFrames = 0;
-    p->prepared = 0;
+    revoke_internal(p);
     p->rejects++;
     return POWER_OUTPUT_INHIBIT;
   }
 
   if (in->leftCurrent > in->currentLimit || in->rightCurrent > in->currentLimit) {
     p->chopping = 1;                   /* inhibit immediately */
+    p->offCause = POWER_OFF_CAUSE_CURRENT_LIMIT;
     p->goodFrames = 0;
     return POWER_OUTPUT_INHIBIT;
   }
@@ -121,10 +166,16 @@ int power_output_moe_readback_ok(int wantOn, int rightMoe, int leftMoe) {
   return wantOn ? (rightMoe && leftMoe) : (!rightMoe && !leftMoe);
 }
 
+int power_output_deadline_ok(uint32_t elapsedCycles, uint32_t budgetCycles, uint32_t reserveCycles) {
+  if (budgetCycles <= reserveCycles) return 0;   /* no positive margin */
+  return elapsedCycles <= (budgetCycles - reserveCycles);
+}
+
 void power_output_mark_armed(power_output_t *p, uint32_t gen) {
   if (gen != p->generation || p->state != POWER_OUTPUT_PREPARING) return;
   if (!p->sawRightUpdate || !p->sawLeftUpdate) return;   /* boundary not confirmed */
   p->state = POWER_OUTPUT_ARMED;
   p->armedGeneration = gen;
+  p->offCause = POWER_OFF_CAUSE_NONE;
   p->enables++;
 }

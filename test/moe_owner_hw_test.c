@@ -44,8 +44,13 @@ static power_output_inputs_t valid_inputs(void) {
 }
 
 static void both_updates(void) {
-  TIM1->SR |= TIM_SR_UIF;
-  TIM8->SR |= TIM_SR_UIF;
+  /* Real update event: preloaded CCRs become active and UIF is set. The
+   * runtime clears UIF with a write of ~UIF, which on real hardware leaves
+   * the other rc_w0 flags unchanged. */
+  TIM1->SR = 0;
+  TIM8->SR = 0;
+  model_timer_update_event(TIM1);
+  model_timer_update_event(TIM8);
 }
 
 static int moe_both(void) {
@@ -54,6 +59,15 @@ static int moe_both(void) {
 
 static int moe_none(void) {
   return ((TIM1->BDTR & TIM_BDTR_MOE) == 0) && ((TIM8->BDTR & TIM_BDTR_MOE) == 0);
+}
+
+static void arm_with(uint32_t gen, const power_output_inputs_t *in) {
+  PowerOutput_SetArmGeneration(gen);
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(in);
+  both_updates();
+  PowerOutput_FocStep(in);
 }
 
 int main(void) {
@@ -65,6 +79,7 @@ int main(void) {
     TIM1->ARR = TIM8->ARR = 2000;
     PowerOutput_Init();
     power_output_inputs_t in = valid_inputs();
+    PowerOutput_SetArmGeneration(1);
     PowerOutput_Request();
     both_updates();
     PowerOutput_FocStep(&in);
@@ -87,6 +102,7 @@ int main(void) {
   TIM8->CCR1 = 44; TIM8->CCR2 = 55; TIM8->CCR3 = 66;
   pwml = 500; pwmr = -500;
 
+  PowerOutput_SetArmGeneration(1);
   uint32_t gen = (PowerOutput_Request(), PowerOutput_Generation());
   (void)gen;
   both_updates();
@@ -102,9 +118,28 @@ int main(void) {
   PowerOutput_FocStep(&in);
   expect(moe_both(), "M03: MOE raised only after both boundaries");
   expect(PowerOutput_Armed(), "M03: ARMED confirmed to the caller");
+  expect(TIM1->CCR1_active == 1000 && TIM1->CCR2_active == 1000 && TIM1->CCR3_active == 1000 &&
+         TIM8->CCR1_active == 1000 && TIM8->CCR2_active == 1000 && TIM8->CCR3_active == 1000,
+         "M03: the safe CCR set is active before MOE");
+
+  /* UEV position relative to the safe CCR write: an update that happened
+   * before the write must never be taken as confirmation. */
+  for (int delay = 0; delay < 3; delay++) {
+    in = valid_inputs();
+    PowerOutput_Init();
+    PowerOutput_SetArmGeneration(50 + (uint32_t)delay);
+    PowerOutput_Request();
+    for (int i = 0; i < delay; i++) both_updates();   /* before the write */
+    PowerOutput_FocStep(&in);                          /* PREPARE */
+    expect(moe_none() && !PowerOutput_Armed(), "UEV before the write does not confirm");
+    both_updates();                                    /* after the write */
+    PowerOutput_FocStep(&in);                          /* CONFIRM */
+    expect(PowerOutput_Armed(), "UEV after the write confirms");
+  }
 
   /* M05: current chopping clears both, first good frame stays off, second
    * restores for the same ARM (no new enable). */
+  uint32_t genBeforeChop = PowerOutput_Generation();
   in.leftCurrent = 500;
   PowerOutput_FocStep(&in);
   expect(moe_none(), "M05: overcurrent clears both MOE bits");
@@ -114,6 +149,7 @@ int main(void) {
   PowerOutput_FocStep(&in);
   expect(moe_both(), "M05: second good frame restores MOE");
   expect(PowerOutput_Armed(), "M05: still the same ARM");
+  expect(PowerOutput_Generation() == genBeforeChop, "M05: chopping does not change the generation");
 
   /* M06 power wiring: a real PVD readback feeds the owner. */
   host_pwr.CR = PWR_CR_PVDE | PWR_PVDLEVEL_7;
@@ -126,11 +162,55 @@ int main(void) {
   expect(moe_none(), "M06: power dip clears both MOE bits");
   expect(!PowerOutput_Armed(), "M06: power dip revokes the ARM");
   host_pwr.CSR = 0;
-  expect(board_startup_power_verify() == 1, "M06: supply recovered");
-  in.powerOk = (uint8_t)board_startup_power_is_ok();
-  expect(in.powerOk == 1, "M06: power latch follows the readback");
+  expect(board_startup_power_verify() == 1, "M06: supply is above the threshold again");
+  expect(board_startup_power_is_ok() == 0, "M06: a detected dip stays latched until reset");
+
+  /* After a power revoke the same ARM intent cannot re-arm. powerOk is set
+   * manually to isolate the generation fence from the sticky supply latch. */
+  in.powerOk = 1;
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(!PowerOutput_Armed(), "power dip: same ARM intent cannot re-arm");
+
+  /* B2-03: unexpected MOE loss latches and cannot resume. */
+  arm_with(53, &in);
+  expect(PowerOutput_Armed(), "fault test armed");
+  TIM1->SR = 0; TIM8->SR = 0;
+  TIM1->BDTR &= ~TIM_BDTR_MOE;
+  PowerOutput_FocStep(&in);
+  expect(moe_none(), "unexpected right MOE loss clears the other leg");
+  expect(!PowerOutput_Armed(), "unexpected loss latches fault");
+  expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_UNEXPECTED, "unexpected cause recorded");
+  for (int i = 0; i < 3; i++) PowerOutput_FocStep(&in);
+  expect(moe_none(), "unexpected loss cannot resume");
+
+  arm_with(54, &in);
+  TIM1->SR = 0; TIM8->SR = 0;
+  TIM8->BDTR &= ~TIM_BDTR_MOE;
+  PowerOutput_FocStep(&in);
+  expect(moe_none() && !PowerOutput_Armed(), "unexpected left MOE loss latches");
+
+  arm_with(55, &in);
+  TIM1->SR = 0; TIM8->SR = 0;
+  TIM1->BDTR &= ~TIM_BDTR_MOE;
+  TIM8->BDTR &= ~TIM_BDTR_MOE;
+  PowerOutput_FocStep(&in);
+  for (int i = 0; i < 3; i++) PowerOutput_FocStep(&in);
+  expect(moe_none() && !PowerOutput_Armed(), "unexpected both MOE loss cannot resume");
+
+  arm_with(56, &in);
+  expect(PowerOutput_Armed(), "AOE test armed");
+  TIM1->BDTR |= TIM_BDTR_AOE;
+  PowerOutput_FocStep(&in);
+  expect(moe_none() && !PowerOutput_Armed(), "AOE set clears and revokes");
+  expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_HARDWARE_FAULT, "AOE cause is a hardware fault");
+  TIM1->BDTR &= ~TIM_BDTR_AOE;
 
   /* NMI/fault terminal path invalidates the permission and leaves no ARM. */
+  PowerOutput_SetArmGeneration(60);
   PowerOutput_Request();
   both_updates();
   PowerOutput_FocStep(&in);
@@ -147,6 +227,7 @@ int main(void) {
   PowerOutput_Revoke();
   expect(moe_none(), "M04: revoke clears both MOE bits");
   uint32_t oldGen = PowerOutput_Generation();
+  PowerOutput_SetArmGeneration(61);
   PowerOutput_Request();
   both_updates();
   PowerOutput_FocStep(&in);        /* PREPARE */

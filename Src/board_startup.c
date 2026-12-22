@@ -189,8 +189,9 @@ int board_startup_profile_verify(void) {
 }
 
 static volatile uint8_t powerOkLatched = 0;
+static volatile uint8_t powerFaultLatched = 0;   /* sticky until reset */
 
-int board_startup_power_is_ok(void) { return powerOkLatched != 0; }
+int board_startup_power_is_ok(void) { return (powerOkLatched != 0) && (powerFaultLatched == 0); }
 
 int board_startup_power_verify(void) {
 #if defined(BOARD_PROFILE_USART_ST_RC)
@@ -210,6 +211,7 @@ int board_startup_power_verify(void) {
   int ok = ((PWR->CR & PWR_CR_PLS) == PWR_PVDLEVEL_7) &&
            ((PWR->CR & PWR_CR_PVDE) != 0) &&
            ((PWR->CSR & PWR_FLAG_PVDO) == 0);
+  if (!ok) powerFaultLatched = 1;   /* a dip is remembered even if it was brief */
   powerOkLatched = ok ? 1 : 0;
   return ok;
 #else

@@ -400,6 +400,14 @@ static ControlSafety motorSafety;
 #endif
 
 
+/* Fence the current logical ARM intent before dropping the outputs, so an
+ * in-flight request can never be applied after this revoke. */
+static void revokeMoeIntent(void) {
+  armIntentGeneration++;
+  PowerOutput_SetArmGeneration(armIntentGeneration);
+  PowerOutput_Revoke();
+}
+
 int main(void) {
 
   HAL_Init();
@@ -475,6 +483,7 @@ int main(void) {
   }
   MX_TIM_Init();
   PowerOutput_Init();   // single MOE owner; timers are configured with MOE=0
+  MX_BridgeGPIO_AF_Init();   // connect the bridge pins only after the protective fields
   MX_ADC1_Init();
   MX_ADC2_Init();
 
@@ -558,7 +567,7 @@ int main(void) {
      * the FOC interrupt) and drop the bridge permission immediately. */
     if (!board_startup_power_verify()) {
       board_safety_latch(BOARD_DIAG_POWER_UNSTABLE);
-      PowerOutput_Revoke();
+      revokeMoeIntent();
     }
 
     // Process USART Rx data in the main loop (the IDLE ISR only flags it)
@@ -593,14 +602,14 @@ int main(void) {
       /* Current blocking conditions revoke the permission immediately */
       if (errCode || buttonInhibit || cmdStale || inputTimeout) {
         armRequested = 0;
-        PowerOutput_Revoke();
+        revokeMoeIntent();
       }
       /* The emergency latch revokes on its rising edge only: it stays active
        * until a neutral re-arm, which must still be possible. */
       static uint8_t latchPrev = 0;
       if (controlTimeoutLatched && !latchPrev) {
         armRequested = 0;
-        PowerOutput_Revoke();
+        revokeMoeIntent();
       }
       latchPrev = controlTimeoutLatched;
 
@@ -609,7 +618,7 @@ int main(void) {
       if (ctrlModReq != ctrlModPrev) {
         ctrlModPrev = ctrlModReq;
         armRequested = 0;
-        PowerOutput_Revoke();
+        revokeMoeIntent();
       }
 
       ControlSafetyInput safeIn;
@@ -655,6 +664,7 @@ int main(void) {
       enable = (uint8_t)board_safety_allow_enable(safeOut.armed);
       /* Publish or revoke the MOE request. Request is idempotent; the FOC
        * interrupt is the only place that may raise MOE. */
+      PowerOutput_SetArmGeneration(armIntentGeneration);
       if (enable) {
         PowerOutput_Request();
       } else {
@@ -881,6 +891,20 @@ int main(void) {
       if (buttonInhibit || controlTimeoutLatched) {   // never drive during a button sequence or an emergency timeout
         setMotorCommands(0, 0);
         enable = 0;
+      }
+
+      /* Connect the analog automaton to the common MOE owner. A rising enable
+       * is a new logical ARM intent; a falling one is fenced. */
+      static uint8_t transpotterEnablePrev = 0;
+      if (enable != transpotterEnablePrev) {
+        transpotterEnablePrev = enable;
+        armIntentGeneration++;
+      }
+      PowerOutput_SetArmGeneration(armIntentGeneration);
+      if (enable) {
+        PowerOutput_Request();
+      } else {
+        PowerOutput_Revoke();
       }
       transpotter_counter++;
     #endif

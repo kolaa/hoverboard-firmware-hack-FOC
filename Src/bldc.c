@@ -79,6 +79,8 @@ volatile uint16_t focOverrunCount = 0;  // number of FOC interrupts above the ti
  * Time budget = CPU clock / FOC frequency (64 MHz / 16 kHz = 4000 cycles = 62.5 us).
  * The value is computed in main after the clock configuration. */
 volatile uint32_t focBudgetCycles = 4000;
+/* Upper bound reserved for the MOE owner after the deadline check. */
+#define FOC_MOE_OWNER_RESERVE_CYCLES 200u
 #define FOC_TIMING_START()  uint32_t focT0 = DWT->CYCCNT
 #define FOC_TIMING_END()    do { \
     uint32_t focDt_ = DWT->CYCCNT - focT0; \
@@ -176,15 +178,42 @@ void DMA1_Channel1_IRQHandler(void) {
     controlTimeoutLatched = 1;
   }
 
-  /* Make sure to stop BOTH motors in case of an error */
-  enableFin = enable && !rtY_Left.z_errCode && !rtY_Right.z_errCode && !controlTimeoutLatched
-              && board_safety_allow_enable(1) && PowerOutput_Armed();
+  /* One predicate for both the controller enable and the MOE owner: no
+   * divergence between what the FOC uses and what authorizes the bridges. */
+  uint8_t adcDmaError = (DMA1->ISR & DMA_ISR_TEIF1) ? 1 : 0;
+  uint8_t powerOk = (uint8_t)board_startup_power_verify();
+
+  power_output_inputs_t poi;
+  poi.armValid        = (enable && !controlTimeoutLatched && !mainLoopStale &&
+                         !commandStale && !buttonInhibit &&
+                         board_safety_allow_enable(1)) ? 1 : 0;
+  #ifdef VARIANT_TRANSPOTTER
+  /* Analog control has no neutral stick position: a fresh valid frame is the
+   * neutral equivalent required before the first enable. */
+  poi.neutralFresh    = (timeoutFlgGen == 0) ? 1 : 0;
+  #else
+  poi.neutralFresh    = (consecutiveNeutralFrames > 0) ? 1 : 0;
+  #endif
+  poi.inputsValid     = (!timeoutFlgADC && !timeoutFlgSerial && !timeoutFlgGen &&
+                         !mainLoopStale && !commandStale && !buttonInhibit) ? 1 : 0;
+  poi.noFault         = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 0 : 1;
+  poi.powerOk         = powerOk;
+  poi.adcFresh        = (!timeoutFlgADC && !adcDmaError) ? 1 : 0;
+  poi.calibrationDone = (offsetcount >= 2000) ? 1 : 0;
+  poi.deadlineOk      = (uint8_t)power_output_deadline_ok(DWT->CYCCNT - focT0, focBudgetCycles, FOC_MOE_OWNER_RESERVE_CYCLES);
+  poi.leftCurrent     = (uint16_t)ABS(curL_DC);
+  poi.rightCurrent    = (uint16_t)ABS(curR_DC);
+  poi.currentLimit    = (uint16_t)curDC_max;
+
+  uint8_t predicateOk = poi.armValid && poi.inputsValid && poi.noFault && poi.powerOk &&
+                        poi.adcFresh && poi.calibrationDone && poi.deadlineOk;
+  enableFin = PowerOutput_Armed() && predicateOk;
 
   // Disable PWM when current limit is reached (current chopping).
   // This is Level 2 current protection (Level 1 is I_MOT_MAX in the controller).
   // Inhibit immediately, before the expensive controller math. Re-enabling is
   // done by the MOE owner only after the whole predicate was rechecked.
-  if (ABS(curL_DC) > curDC_max || ABS(curR_DC) > curDC_max) {
+  if (poi.leftCurrent > poi.currentLimit || poi.rightCurrent > poi.currentLimit) {
     RIGHT_TIM->BDTR &= ~TIM_BDTR_MOE;
     LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
   }
@@ -276,10 +305,13 @@ void DMA1_Channel1_IRQHandler(void) {
     wp_l_prev = wheel_pos;
 #endif
 
-    /* Apply commands */
-    LEFT_TIM->LEFT_TIM_U    = (uint16_t)CLAMP(ul + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
-    LEFT_TIM->LEFT_TIM_V    = (uint16_t)CLAMP(vl + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
-    LEFT_TIM->LEFT_TIM_W    = (uint16_t)CLAMP(wl + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
+    /* Apply commands only once the MOE owner confirmed the enable. During
+     * preparation the owner owns the CCR set (safe mid value). */
+    if (PowerOutput_Armed()) {
+      LEFT_TIM->LEFT_TIM_U    = (uint16_t)CLAMP(ul + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
+      LEFT_TIM->LEFT_TIM_V    = (uint16_t)CLAMP(vl + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
+      LEFT_TIM->LEFT_TIM_W    = (uint16_t)CLAMP(wl + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
+    }
   // =================================================================
   
 
@@ -322,28 +354,18 @@ void DMA1_Channel1_IRQHandler(void) {
     wp_r_prev = wheel_pos;
 #endif
 
-    /* Apply commands */
-    RIGHT_TIM->RIGHT_TIM_U  = (uint16_t)CLAMP(ur + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
-    RIGHT_TIM->RIGHT_TIM_V  = (uint16_t)CLAMP(vr + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
-    RIGHT_TIM->RIGHT_TIM_W  = (uint16_t)CLAMP(wr + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
+    /* Apply commands only once the MOE owner confirmed the enable. */
+    if (PowerOutput_Armed()) {
+      RIGHT_TIM->RIGHT_TIM_U  = (uint16_t)CLAMP(ur + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
+      RIGHT_TIM->RIGHT_TIM_V  = (uint16_t)CLAMP(vr + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
+      RIGHT_TIM->RIGHT_TIM_W  = (uint16_t)CLAMP(wr + pwm_res / 2, pwm_margin, pwm_res-pwm_margin);
+    }
   // =================================================================
 
   /* MOE owner: decide with fresh inputs, then prepare/confirm/raise or clear.
    * This runs after the CCR writes so the first enable never uses old CCRs. */
-  power_output_inputs_t poi;
-  poi.armValid        = enable;
-  poi.neutralFresh    = (consecutiveNeutralFrames > 0) ? 1 : 0;
-  poi.inputsValid     = !(timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen ||
-                          ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS));
-  poi.noFault         = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 0 : 1;
-  /* Real PVD readback every frame: a decaying supply inhibits in this ISR. */
-  poi.powerOk         = (uint8_t)board_startup_power_verify();
-  poi.adcFresh        = timeoutFlgADC ? 0 : 1;
-  poi.calibrationDone = (offsetcount >= 2000) ? 1 : 0;
-  poi.deadlineOk      = ((DWT->CYCCNT - focT0) <= focBudgetCycles) ? 1 : 0;
-  poi.leftCurrent     = (uint16_t)ABS(curL_DC);
-  poi.rightCurrent    = (uint16_t)ABS(curR_DC);
-  poi.currentLimit    = (uint16_t)curDC_max;
+  /* Re-evaluate the deadline after the full FOC path before the owner acts. */
+  poi.deadlineOk = (uint8_t)power_output_deadline_ok(DWT->CYCCNT - focT0, focBudgetCycles, FOC_MOE_OWNER_RESERVE_CYCLES);
   PowerOutput_FocStep(&poi);
 
   /* Indicate task complete */
