@@ -39,3 +39,22 @@ jobs:
         name: ${{github.event.repository.name}}_build_${{github.run_number}}
         retention-days: 5
 
+  # Host-side boot journal model (ARM-12.2). Separate from the firmware build:
+  # an ARM toolchain does not count as a host check.
+  host-journal:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install GCC and sanitizer runtimes
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential libasan8 libubsan1
+    - name: Quick (O2)
+      run: bash test/run_boot_journal_tests.sh quick
+    - name: Exhaustive feasible subset (O2)
+      run: bash test/run_boot_journal_tests.sh campaign
+    - name: ASan/UBSan
+      run: bash test/run_boot_journal_tests.sh sanitize
+    # The plan's complete Full manifest (every reachable program16 outcome)
+    # is not implemented yet; `full` reports INCOMPLETE instead of passing.
+

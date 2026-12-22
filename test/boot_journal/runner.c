@@ -22,12 +22,16 @@ bool g_exhaustive = false;
 
 int main(int argc, char **argv) {
   const char *profile = (argc > 1) ? argv[1] : "Quick";
+  bool full = false;
   if (strcmp(profile, "Quick") == 0) {
     g_exhaustive = false;
   } else if (strcmp(profile, "Campaign") == 0) {
     g_exhaustive = true;
+  } else if (strcmp(profile, "Full") == 0) {
+    g_exhaustive = true;
+    full = true;
   } else {
-    printf("profile '%s' is not implemented yet (Quick, Campaign)\n", profile);
+    printf("profile '%s' is not implemented yet (Quick, Campaign, Full)\n", profile);
     return 2;
   }
 
@@ -51,6 +55,12 @@ int main(int argc, char **argv) {
   if (failed != 0) {
     printf("RESULT FAIL (%d)\n", failed);
     return 1;
+  }
+  if (full) {
+    /* INCOMPLETE is not PASS: the plan's Full also enumerates every reachable
+     * program16 outcome of the reference traces (estimated 4,279,928). */
+    printf("FULL MANIFEST: INCOMPLETE - exhaustive program16 mask enumeration is not implemented\n");
+    return 3;
   }
   printf("RESULT PASS\n");
   return 0;

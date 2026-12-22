@@ -36,4 +36,14 @@ if ($failed -ne 0) {
   Write-Host "$failed test(s) failed"
   exit 1
 }
+
+# Boot journal host model (T1-T6), kept as a separate call so the five sets
+# above keep their own executables and output.
+Write-Host "=== boot_journal (Quick) ==="
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "run_boot_journal_tests.ps1") -Profile Quick
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "boot journal tests failed"
+  exit 1
+}
+
 Write-Host "All host tests passed"
