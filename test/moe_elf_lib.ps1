@@ -29,6 +29,19 @@ function Find-MoeMaskWrites {
   return $hits
 }
 
+# nm output: named symbols must be present (used to prove a variant links the
+# MOE request path instead of it being garbage-collected).
+function Test-RequiredSymbols {
+  param($NmLines, [string[]]$Names)
+  $errors = @()
+  foreach ($n in $Names) {
+    if (-not ($NmLines | Select-String -Pattern ("\b" + [regex]::Escape($n) + "\b"))) {
+      $errors += "$n is missing"
+    }
+  }
+  return $errors
+}
+
 # nm output: HAL start symbols must be absent, the MOE owner must be present.
 function Test-MoeSymbols {
   param($NmLines)

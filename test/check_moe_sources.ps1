@@ -41,8 +41,10 @@ function Test-Line([string]$file, [int]$n, [string]$line) {
   }
   # Numeric MOE (0x8000) / AOE (0x1000) masks, unless it is a clear.
   if ($line -match 'BDTR' -and $line -match '(0x8000|0x1000|32768|4096)' -and $line -notmatch '&=') {
-    if ($file -ne 'power_output_runtime.c') {
-      Add-Violation "${file}:${n}: numeric MOE/AOE write: $l"
+    if ($line -match '(0x1000|4096)') {
+      Add-Violation "${file}:${n}: numeric AOE write (never allowed): $l"
+    } elseif ($file -ne 'power_output_runtime.c') {
+      Add-Violation "${file}:${n}: numeric MOE write: $l"
     }
   }
 

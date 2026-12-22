@@ -95,6 +95,12 @@ Add-Content $utilPath "void hidden_modify(void) { MODIFY_REG(TIM1->BDTR, 0, TIM_
 Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden MODIFY_REG MOE write in a test copy is rejected"
 [IO.File]::WriteAllText($utilPath, $utilOrig)
 
+$ownerPath = Join-Path $tmp "Src/power_output_runtime.c"
+$ownerOrig = Get-Content $ownerPath -Raw
+Add-Content $ownerPath "void hidden_owner_aoe(void) { TIM1->BDTR |= 0x1000u; }"
+Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden numeric AOE in the owner is rejected"
+[IO.File]::WriteAllText($ownerPath, $ownerOrig)
+
 Add-Content $utilPath "void hidden_ll(void) { LL_TIM_EnableAllOutputs(TIM1); }"
 Expect ((Invoke-Script $srcAudit $testArgs) -ne 0) "hidden LL enable in a test copy is rejected"
 [IO.File]::WriteAllText($utilPath, $utilOrig)
@@ -121,6 +127,20 @@ if (Test-Path $elf) {
   Expect ((Invoke-Script $elfCheck @("-Elf", $elf)) -eq 0) "real ELF passes the MOE check"
 } else {
   Write-Host "skip: no built ELF for the M07 ELF check"
+}
+
+# B2-07: the Transpotter image must link the common MOE request path.
+$transElf = Join-Path $root ".pio/build/VARIANT_TRANSPOTTER/firmware.elf"
+if (Test-Path $transElf) {
+  $nmCmd = Get-Command arm-none-eabi-nm -ErrorAction SilentlyContinue
+  $nm = if ($nmCmd) { $nmCmd.Source } elseif (Test-Path "D:\.platformio\packages\toolchain-gccarmnoneeabi\bin\arm-none-eabi-nm.exe") { "D:\.platformio\packages\toolchain-gccarmnoneeabi\bin\arm-none-eabi-nm.exe" } else { $null }
+  if ($nm) {
+    $nmLines = & $nm $transElf
+    $missing = @(Test-RequiredSymbols -NmLines $nmLines -Names @('PowerOutput_Request', 'power_output_request'))
+    Expect ($missing.Count -eq 0) ("Transpotter ELF links the MOE request path" + $(if ($missing.Count) { " (missing: " + ($missing -join ', ') + ")" } else { "" }))
+  }
+} else {
+  Write-Host "skip: no Transpotter ELF"
 }
 
 if ($script:failures -ne 0) { Write-Host "$script:failures MOE trace test(s) failed"; exit 1 }
