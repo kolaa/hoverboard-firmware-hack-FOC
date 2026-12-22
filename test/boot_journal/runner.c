@@ -1,10 +1,14 @@
 /*
  * Host test runner for the boot journal model.
  *
- * Usage: runner.exe [Quick]
- * Quick runs every deterministic host test. Full and Replay arrive with the
- * power-cut campaign (T6); asking for them now is an explicit error instead
- * of a silent pass.
+ * Usage:
+ *   runner Quick                       fast sampled profile
+ *   runner Campaign                    exhaustive feasible subset
+ *   runner Full                        Full: Campaign + exhaustive manifest
+ *   runner Full <segment> <count>      run one manifest segment
+ *   runner Full aggregate <count>      aggregate segment checkpoints
+ *
+ * INCOMPLETE is never reported as PASS.
  */
 #include <stdio.h>
 #include <string.h>
@@ -16,8 +20,10 @@ int test_record_run(void);
 int test_recovery_run(void);
 int test_powercut_run(void);
 int test_campaign_run(void);
+int test_full_main(int argc, char **argv);
 
 int test_failures = 0;
+int test_skipped = 0;
 bool g_exhaustive = false;
 
 int main(int argc, char **argv) {
@@ -31,8 +37,14 @@ int main(int argc, char **argv) {
     g_exhaustive = true;
     full = true;
   } else {
-    printf("profile '%s' is not implemented yet (Quick, Campaign, Full)\n", profile);
+    printf("profile '%s' is not implemented (Quick, Campaign, Full)\n", profile);
     return 2;
+  }
+
+  /* A segment or an aggregation is a manifest unit of work: do not re-run the
+   * whole suite for every segment. */
+  if (full && argc > 2) {
+    return test_full_main(argc - 2, argv + 2);
   }
 
   int failed = 0;
@@ -56,11 +68,10 @@ int main(int argc, char **argv) {
     printf("RESULT FAIL (%d)\n", failed);
     return 1;
   }
+  printf("SKIPPED: %d\n", test_skipped);
   if (full) {
-    /* INCOMPLETE is not PASS: the plan's Full also enumerates every reachable
-     * program16 outcome of the reference traces (estimated 4,279,928). */
-    printf("FULL MANIFEST: INCOMPLETE - exhaustive program16 mask enumeration is not implemented\n");
-    return 3;
+    /* Exhaustive per-trace manifest; exits 3 while not fully covered. */
+    return test_full_main(0, NULL);
   }
   printf("RESULT PASS\n");
   return 0;

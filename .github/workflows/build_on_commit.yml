@@ -51,8 +51,8 @@ jobs:
         sudo apt-get install -y build-essential libasan8 libubsan1
     - name: Quick (O2)
       run: bash test/run_boot_journal_tests.sh quick
-    - name: Exhaustive feasible subset (O2)
-      run: bash test/run_boot_journal_tests.sh campaign
+    - name: Full manifest (O2, segmented)
+      run: bash test/run_boot_journal_tests.sh full-all
     - name: ASan/UBSan
       run: bash test/run_boot_journal_tests.sh sanitize
     # The plan's complete Full manifest (every reachable program16 outcome)

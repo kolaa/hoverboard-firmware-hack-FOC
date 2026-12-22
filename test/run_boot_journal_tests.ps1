@@ -25,6 +25,7 @@ $sources = @(
   "test/boot_journal/test_recovery.c",
   "test/boot_journal/test_powercut.c",
   "test/boot_journal/test_campaign.c",
+  "test/boot_journal/test_full.c",
   "test/boot_journal/flash_model.c",
   "test/boot_journal/fixtures.c",
   "test/boot_journal/oracle.c",

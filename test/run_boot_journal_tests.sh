@@ -7,6 +7,9 @@
 #                                              #      program16 mask manifest is incomplete
 #   ./test/run_boot_journal_tests.sh sanitize   # ASan/UBSan build, campaign
 #
+# The sanitizer run sets ASAN_OPTIONS=halt_on_error=1 and
+# UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1.
+#
 # The script fails on compiler errors, on a sanitizer diagnostic, on a missing
 # sanitizer runtime/probe and on a run that reported no suites. On hosts
 # without ASan/UBSan it prints SANITIZER_UNAVAILABLE and exits 2; it never
@@ -26,6 +29,7 @@ SRC=(
   "$ROOT/test/boot_journal/test_recovery.c"
   "$ROOT/test/boot_journal/test_powercut.c"
   "$ROOT/test/boot_journal/test_campaign.c"
+  "$ROOT/test/boot_journal/test_full.c"
   "$ROOT/test/boot_journal/flash_model.c"
   "$ROOT/test/boot_journal/fixtures.c"
   "$ROOT/test/boot_journal/oracle.c"
@@ -40,17 +44,22 @@ fi
 "$CC" --version | head -n 1
 mkdir -p "$OUT"
 
-# Runs one profile and rejects a run that silently reported no suites.
+# Runs one profile and rejects a run that silently reported no suites, skipped
+# tests, or passed without RESULT PASS.
 run_profile() {
   local exe="$1"
   local profile="$2"
-  local log="$OUT/run_$profile.txt"
+  local log="${3:-$OUT/run_$profile.txt}"
   "$exe" "$profile" 2>&1 | tee "$log"
   local rc=${PIPESTATUS[0]}
   local suites
   suites=$(grep -c 'failure(s)' "$log" || true)
   if [ "$suites" -lt 5 ]; then
     echo "INCOMPLETE: only $suites suites reported"
+    return 4
+  fi
+  if ! grep -q 'SKIPPED: 0' "$log"; then
+    echo "INCOMPLETE: skipped tests are not allowed"
     return 4
   fi
   if [ "$rc" -eq 0 ] && ! grep -q 'RESULT PASS' "$log"; then
@@ -115,14 +124,24 @@ case "$MODE" in
   full)
     build_and_run Full
     ;;
+  full-all)
+    n="${FULL_SEGMENTS:-64}"
+    "$CC" -std=c11 -O2 -Wall -Wextra -Werror "${INC[@]}" "${SRC[@]}" -o "$OUT/runner_full_seg" || exit 1
+    for ((i = 0; i < n; i++)); do
+      "$OUT/runner_full_seg" Full "$i" "$n" || exit $?
+    done
+    "$OUT/runner_full_seg" Full aggregate "$n"
+    ;;
   sanitize)
     check_sanitizers || exit $?
     flags=(-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all)
     "$CC" -std=c11 "${flags[@]}" -Wall -Wextra -Werror "${INC[@]}" "${SRC[@]}" -o "$OUT/runner_san" || exit 1
     log="$OUT/run_sanitize.txt"
-    ASAN_OPTIONS=halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-      "$OUT/runner_san" Campaign 2>&1 | tee "$log"
-    rc=${PIPESTATUS[0]}
+    export ASAN_OPTIONS=halt_on_error=1
+    export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+    run_profile "$OUT/runner_san" Campaign "$log"
+    rc=$?
+    unset ASAN_OPTIONS UBSAN_OPTIONS
     if grep -Eq 'AddressSanitizer|runtime error|UndefinedBehaviorSanitizer' "$log"; then
       echo "SANITIZER DIAGNOSTIC - FAIL"
       exit 1
