@@ -45,7 +45,8 @@ void oracle_encode(uint8_t out[BOOT_SLOT_SIZE], const boot_binding_t *binding, b
   out[31] = (uint8_t)(commit >> 8);
 }
 
-bool oracle_previous_limit(uint32_t generation, uint32_t *limit) {  if (generation == 0) {
+bool oracle_previous_limit(uint32_t generation, uint32_t *limit) {
+  if (generation == 0) {
     return false;
   }
   uint64_t v = 63ull * ((uint64_t)generation - 1);

@@ -558,6 +558,9 @@ static void test_arithmetic_rejects_before_narrowing(void) {
   CHECK(boot_journal_counter_allowed(0xFFFFFFFCu, 2, &counter));
   CHECK_EQ(counter, 0xFFFFFFFEu);
   CHECK(!boot_journal_counter_allowed(0xFFFFFFFCu, 3, &counter));
+  CHECK(!boot_journal_counter_allowed(0xFFFFFFFCu, 63, &counter));
+  /* F11c: no snapshot can reach ROTATE here because slots 3..63 are already
+   * unrepresentable, so the rejection above is the complete check. */
 }
 
 static void test_read_errors(void) {

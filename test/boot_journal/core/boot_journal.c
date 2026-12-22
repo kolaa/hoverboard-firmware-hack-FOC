@@ -749,6 +749,30 @@ static boot_reason_t erase_and_verify(boot_journal_t *j, int page) {
   return erased ? BOOT_REASON_NONE : BOOT_REASON_VERIFY_FAILED;
 }
 
+/* Re-reads both source header mirrors and requires them to still describe the
+ * exact generation the scan selected. */
+static boot_reason_t source_header_intact(boot_journal_t *j, int bank, uint32_t generation,
+                                          uint32_t previous_limit) {
+  uint8_t c0[BOOT_SLOT_SIZE];
+  uint8_t c1[BOOT_SLOT_SIZE];
+  if (!read_slot(j, page_of(bank, 0), 0, c0) || !read_slot(j, page_of(bank, 1), 0, c1)) {
+    return BOOT_REASON_IO_ERROR;
+  }
+  boot_record_decoded_t d0;
+  boot_record_decoded_t d1;
+  boot_record_error_t e0;
+  boot_record_error_t e1;
+  if (boot_record_header_state(c0, &j->binding, &d0, &e0) != BOOT_COPY_V ||
+      boot_record_header_state(c1, &j->binding, &d1, &e1) != BOOT_COPY_V) {
+    return BOOT_REASON_AMBIGUOUS_TRANSFER;
+  }
+  if (d0.generation != generation || d0.counter != previous_limit || d1.generation != generation ||
+      d1.counter != previous_limit) {
+    return BOOT_REASON_AMBIGUOUS_TRANSFER;
+  }
+  return BOOT_REASON_NONE;
+}
+
 void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
   memset(out, 0, sizeof(*out));
   out->status = BOOT_STATUS_LOCKOUT;
@@ -789,8 +813,24 @@ void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
 
     /* ARM-12.2 section 4: erase target page 0, verify, then page 1, verify.
      * Only the target (the inactive bank) is ever erased; the source bank
-     * stays byte-identical. */
+     * stays byte-identical. The scanner must never name a source page. */
     if (scan.erase_target_page >= 0) {
+      if (scan.erase_target_page / 2 != target) {
+        out->reason = BOOT_REASON_AMBIGUOUS_TRANSFER;
+        return;
+      }
+      if (scan.erase_target_page == target * 2 + 1) {
+        /* Resuming the second erase: page 0 must already be fully erased. */
+        bool erased0 = false;
+        if (!page_is_erased(j, target * 2, &erased0)) {
+          out->reason = BOOT_REASON_IO_ERROR;
+          return;
+        }
+        if (!erased0) {
+          out->reason = BOOT_REASON_AMBIGUOUS_TRANSFER;
+          return;
+        }
+      }
       r = erase_and_verify(j, scan.erase_target_page);
       if (r != BOOT_REASON_NONE) {
         out->reason = r;
@@ -813,6 +853,14 @@ void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
     }
     if (!erased0 || !erased1) {
       out->reason = BOOT_REASON_VERIFY_FAILED;
+      return;
+    }
+
+    /* Condition 5: the source header must still be exactly what the scan saw
+     * before the new header is created. */
+    r = source_header_intact(j, scan.bank, scan.generation, scan.previous_limit);
+    if (r != BOOT_REASON_NONE) {
+      out->reason = r;
       return;
     }
 
