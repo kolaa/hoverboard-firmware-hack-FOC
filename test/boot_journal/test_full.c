@@ -384,6 +384,8 @@ static int aggregate(int segments) {
   }
   uint32_t next = 0;
   uint32_t experiences = 0;
+  uint32_t ok_total = 0;
+  uint32_t lockout_total = 0;
   for (int i = 0; i < segments; i++) {
     char path[256];
     segment_path(path, sizeof(path), i, segments);
@@ -399,6 +401,8 @@ static int aggregate(int segments) {
     uint32_t start = 0;
     uint32_t end = 0;
     uint32_t exp = 0;
+    uint32_t ok = 0;
+    uint32_t lockout = 0;
     uint32_t mismatches = 0;
     while (fgets(line, sizeof(line), file) != NULL) {
       sscanf(line, "manifest_hash=%X", &file_hash);
@@ -407,6 +411,8 @@ static int aggregate(int segments) {
       sscanf(line, "start=%u", &start);
       sscanf(line, "end=%u", &end);
       sscanf(line, "experiences=%u", &exp);
+      sscanf(line, "ok=%u", &ok);
+      sscanf(line, "lockout=%u", &lockout);
       sscanf(line, "mismatches=%u", &mismatches);
     }
     fclose(file);
@@ -417,12 +423,15 @@ static int aggregate(int segments) {
     }
     next = end;
     experiences += exp;
+    ok_total += ok;
+    lockout_total += lockout;
   }
   if (next != total || experiences != total) {
     printf("INCOMPLETE: covered %u experiences ending at %u, manifest is %u\n", experiences, next, total);
     return 3;
   }
-  printf("FULL MANIFEST COMPLETE: %u experiences, hash %08X\n", experiences, hash);
+  printf("FULL MANIFEST COMPLETE: %u experiences (ok=%u lockout=%u), hash %08X\n", experiences, ok_total,
+         lockout_total, hash);
   printf("RESULT PASS\n");
   return 0;
 }
