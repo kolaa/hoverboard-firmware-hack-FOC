@@ -12,6 +12,7 @@
 #include "test_util.h"
 
 int test_flash_model_run(void);
+int test_record_run(void);
 
 int test_failures = 0;
 
@@ -25,6 +26,9 @@ int main(int argc, char **argv) {
   int failed = 0;
   int n = test_flash_model_run();
   printf("flash_model: %s (%d failure(s))\n", n == 0 ? "PASS" : "FAIL", n);
+  failed += n;
+  n = test_record_run();
+  printf("record: %s (%d failure(s))\n", n == 0 ? "PASS" : "FAIL", n);
   failed += n;
 
   if (failed != 0) {
