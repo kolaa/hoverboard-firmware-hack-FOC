@@ -23,8 +23,24 @@ Write-Host "building the mutated test copy..."
 if ($LASTEXITCODE -ne 0) { throw "mutated build failed" }
 
 $elf = Join-Path $tmp ".pio/build/VARIANT_USART/firmware.elf"
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check_moe_elf.ps1") -Elf $elf 2>&1 | Select-Object -Last 3
+
+# Use the current PowerShell executable (pwsh on Linux CI, powershell.exe on
+# Windows); -ExecutionPolicy is Windows-only.
+$self = (Get-Process -Id $PID).Path
+if (-not $self) {
+  $pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+  $powershellCmd = Get-Command powershell -ErrorAction SilentlyContinue
+  $self = if ($pwshCmd) { $pwshCmd.Source } elseif ($powershellCmd) { $powershellCmd.Source } else { $null }
+}
+if (-not $self) { throw "no PowerShell executable found" }
+$selfArgs = @("-NoProfile", "-File", (Join-Path $PSScriptRoot "check_moe_elf.ps1"), "-Elf", $elf)
+if ($env:OS -eq 'Windows_NT') { $selfArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass") + $selfArgs }
+
+$prev = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $self @selfArgs 2>&1 | Select-Object -Last 3
 $code = $LASTEXITCODE
+$ErrorActionPreference = $prev
 
 if (-not $Keep) { Remove-Item $tmp -Recurse -Force }
 if ($code -eq 0) { Write-Host "FAIL: hidden HAL start in a rebuilt ELF was not detected"; exit 1 }

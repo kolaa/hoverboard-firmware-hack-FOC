@@ -32,9 +32,11 @@ Expect ((@(Test-MoeSymbols -NmLines $nmBad)).Count -gt 0) "linked HAL_TIM_PWM_St
 
 function Invoke-Script([string]$script, [string[]]$scriptArgs) {
   $current = (Get-Process -Id $PID).Path
+  $argList = @("-NoProfile", "-File", $script) + $scriptArgs
+  if ($env:OS -eq 'Windows_NT') { $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass") + $argList }
   $prev = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
-  & $current -NoProfile -ExecutionPolicy Bypass -File $script @scriptArgs 2>&1 | Out-Null
+  & $current @argList 2>&1 | Out-Null
   $code = $LASTEXITCODE
   $ErrorActionPreference = $prev
   return $code
@@ -43,6 +45,12 @@ function Invoke-Script([string]$script, [string[]]$scriptArgs) {
 $root = Split-Path -Parent $PSScriptRoot
 $srcAudit = Join-Path $PSScriptRoot "check_moe_sources.ps1"
 Expect ((Invoke-Script $srcAudit @("-Root", $root, "-SrcDir", "Src", "-IncDir", "Inc")) -eq 0) "real sources pass the MOE audit"
+
+# An existing but wrong root must fail instead of silently passing.
+$wrongRoot = Join-Path ([IO.Path]::GetTempPath()) ("moe_wrong_" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $wrongRoot | Out-Null
+Expect ((Invoke-Script $srcAudit @("-Root", $wrongRoot, "-SrcDir", "Src", "-IncDir", "Inc")) -ne 0) "an existing but wrong root is rejected"
+Remove-Item $wrongRoot -Recurse -Force
 
 # Test copies with one hidden write: each form must fail the audit.
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("moe_src_" + [guid]::NewGuid().ToString('N'))

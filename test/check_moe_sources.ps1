@@ -49,27 +49,34 @@ function Test-Line([string]$file, [int]$n, [string]$line) {
   if ($line -match 'TIMER_CCHP' -and $line -match 'POEN') { Add-Violation "${file}:${n}: GD TIMER_CCHP POEN" }
 }
 
-if (Test-Path $srcPath) {
-  foreach ($f in Get-ChildItem $srcPath -Filter *.c) {
-    $n = 0
-    foreach ($line in (Get-Content $f.FullName)) { $n++; Test-Line $f.Name $n $line }
+# A wrong -Root must not silently pass: all expected directories must exist
+# and the source/header sets must be non-empty.
+foreach ($d in @($srcPath, $incPath, $drvPath)) {
+  if (-not (Test-Path -LiteralPath $d -PathType Container)) {
+    Write-Host "FAIL: expected directory not found: $d"
+    exit 1
   }
 }
-if (Test-Path $incPath) {
-  foreach ($f in Get-ChildItem $incPath -Filter *.h) {
-    $n = 0
-    foreach ($line in (Get-Content $f.FullName)) { $n++; Test-Line $f.Name $n $line }
-  }
+$srcFiles = @(Get-ChildItem $srcPath -Filter *.c)
+$incFiles = @(Get-ChildItem $incPath -Filter *.h)
+if ($srcFiles.Count -eq 0) { Write-Host "FAIL: no C sources in $srcPath"; exit 1 }
+if ($incFiles.Count -eq 0) { Write-Host "FAIL: no headers in $incPath"; exit 1 }
+
+foreach ($f in $srcFiles) {
+  $n = 0
+  foreach ($line in (Get-Content $f.FullName)) { $n++; Test-Line $f.Name $n $line }
+}
+foreach ($f in $incFiles) {
+  $n = 0
+  foreach ($line in (Get-Content $f.FullName)) { $n++; Test-Line $f.Name $n $line }
 }
 
 # Drivers: same enable patterns, except the known HAL TIM implementation files.
-if (Test-Path $drvPath) {
-  Get-ChildItem $drvPath -Recurse -Include *.c, *.h | ForEach-Object {
-    if ($_.Name -in @('stm32f1xx_hal_tim.c', 'stm32f1xx_hal_tim_ex.c', 'stm32f1xx_hal_tim.h',
-                      'stm32f1xx_hal_tim_ex.h', 'stm32f1xx_ll_tim.h', 'stm32f103xe.h')) { return }
-    $n = 0
-    foreach ($line in (Get-Content $_.FullName)) { $n++; Test-Line $_.Name $n $line }
-  }
+Get-ChildItem $drvPath -Recurse -Include *.c, *.h | ForEach-Object {
+  if ($_.Name -in @('stm32f1xx_hal_tim.c', 'stm32f1xx_hal_tim_ex.c', 'stm32f1xx_hal_tim.h',
+                    'stm32f1xx_hal_tim_ex.h', 'stm32f1xx_ll_tim.h', 'stm32f103xe.h')) { return }
+  $n = 0
+  foreach ($line in (Get-Content $_.FullName)) { $n++; Test-Line $_.Name $n $line }
 }
 
 # Assembly anywhere in the repository must not touch BDTR/MOE.
