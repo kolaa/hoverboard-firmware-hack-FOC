@@ -95,8 +95,9 @@ static boot_reason_t read_header(boot_journal_t *j, int bank, bank_header_t *out
   return BOOT_REASON_BAD_HEADER;
 }
 
-/* A V/E header pair means an erase was interrupted: page 0 already erased,
- * page 1 still holds the old image. Only page 1 may be erased next. */
+/* An E/V header pair means an erase was interrupted: page 0 already erased,
+ * page 1 still holds the old image. Only page 1 may be erased next, and only
+ * once the five preconditions of ARM-12.1 section 4 are satisfied. */
 static int ambiguous_erase_target(const bank_header_t *h, int bank) {
   if (h->copy_state[0] == BOOT_COPY_E && h->copy_state[1] == BOOT_COPY_V) {
     return page_of(bank, 1);
@@ -265,8 +266,7 @@ static boot_reason_t check_predecessor(boot_journal_t *j, int other, const bank_
   return BOOT_REASON_NONE;
 }
 
-static boot_reason_t bank_erased_state(boot_journal_t *j, int bank, bool *erased) {
-  *erased = true;
+static boot_reason_t bank_erased_state(boot_journal_t *j, int bank, bool *erased) {  *erased = true;
   for (int copy = 0; copy < 2; copy++) {
     for (int slot = 0; slot < BOOT_SLOTS_PER_PAGE; slot++) {
       uint8_t bytes[BOOT_SLOT_SIZE];
@@ -280,6 +280,118 @@ static boot_reason_t bank_erased_state(boot_journal_t *j, int bank, bool *erased
     }
   }
   return BOOT_REASON_NONE;
+}
+
+static bool page_is_erased(boot_journal_t *j, int page, bool *erased) {
+  *erased = true;
+  for (int slot = 0; slot < BOOT_SLOTS_PER_PAGE; slot++) {
+    uint8_t bytes[BOOT_SLOT_SIZE];
+    if (!read_slot(j, page, slot, bytes)) {
+      return false;
+    }
+    if (!boot_slot_is_erased(bytes)) {
+      *erased = false;
+      return true;
+    }
+  }
+  return true;
+}
+
+/* ARM-12.1 section 4, "check before resuming the second erase". The target
+ * page 0 is already erased and page 1 still holds the immediate predecessor.
+ * Erasing page 1 is allowed only when every precondition holds. Returns false
+ * for a non-admissible snapshot; *io_error distinguishes a read failure. */
+static bool resume_erase_check(boot_journal_t *j, int source, const bank_header_t *hs, int target,
+                               const bank_header_t *ht, boot_inspect_t *out, bool *io_error) {
+  *io_error = false;
+  if (!hs->present || hs->generation < 2 || !header_consistent(hs, source)) {
+    return false;
+  }
+
+  /* 1. The source bank is complete and consistent. */
+  entry_scan_t es;
+  if (scan_entries(j, source, hs->generation, hs->previous_limit, &es) != BOOT_REASON_NONE) {
+    *io_error = true;
+    return false;
+  }
+  if (es.invalid_reason != BOOT_REASON_NONE || es.hole || es.counter_exhausted) {
+    return false;
+  }
+  if (es.last_used != BOOT_ENTRY_SLOTS || es.pair_count < 1) {
+    return false;
+  }
+
+  uint32_t next_generation;
+  uint32_t next_limit;
+  if (!boot_journal_next_generation(hs->generation, hs->previous_limit, &next_generation, &next_limit)) {
+    return false;
+  }
+  (void)next_generation;
+
+  /* 2. Target page 0 is fully erased (erase order is 0 then 1 only). */
+  bool erased = false;
+  if (!page_is_erased(j, page_of(target, 0), &erased)) {
+    *io_error = true;
+    return false;
+  }
+  if (!erased) {
+    return false;
+  }
+
+  /* 3. Target page 1 header is exactly the immediate predecessor. */
+  uint64_t old_limit64 = 63ull * ((uint64_t)hs->generation - 2);
+  if (old_limit64 > 0xFFFFFFFFull) {
+    return false;
+  }
+  uint32_t old_limit = (uint32_t)old_limit64;
+  if ((uint64_t)old_limit + 63 != (uint64_t)hs->previous_limit) {
+    return false;
+  }
+  uint8_t header[BOOT_SLOT_SIZE];
+  if (!read_slot(j, page_of(target, 1), 0, header)) {
+    *io_error = true;
+    return false;
+  }
+  boot_record_decoded_t decoded;
+  boot_record_error_t detail;
+  if (boot_record_header_state(header, &j->binding, &decoded, &detail) != BOOT_COPY_V) {
+    return false;
+  }
+  if (decoded.generation != hs->generation - 1 || decoded.counter != old_limit || decoded.slot != 0) {
+    return false;
+  }
+
+  /* 4. First version: the whole remaining mirror is V and byte-identical to
+   * the expected old range. Any gap, P or E is ambiguous after a reset. */
+  for (int slot = 1; slot <= BOOT_ENTRY_SLOTS; slot++) {
+    uint8_t bytes[BOOT_SLOT_SIZE];
+    uint8_t expected[BOOT_SLOT_SIZE];
+    if (!read_slot(j, page_of(target, 1), slot, bytes)) {
+      *io_error = true;
+      return false;
+    }
+    boot_record_fields_t fields = {.magic = BOOT_MAGIC_ENTRY,
+                                   .generation = hs->generation - 1,
+                                   .counter = old_limit + (uint32_t)slot,
+                                   .slot = (uint16_t)slot};
+    boot_record_encode(expected, &fields, &j->binding);
+    if (memcmp(bytes, expected, BOOT_SLOT_SIZE) != 0) {
+      return false;
+    }
+  }
+
+  /* 5. Only target page 1 may be erased next; page 0 stays untouched. */
+  out->status = BOOT_STATUS_OK;
+  out->reason = BOOT_REASON_NONE;
+  out->bank = source;
+  out->generation = hs->generation;
+  out->previous_limit = hs->previous_limit;
+  out->last_used_slot = BOOT_ENTRY_SLOTS;
+  out->next_counter = next_limit + 1;
+  out->erase_target_page = ambiguous_erase_target(ht, target);
+  out->plan = BOOT_PLAN_ROTATE;
+  out->valid = true;
+  return true;
 }
 
 const char *boot_reason_name(boot_reason_t reason) {
@@ -323,6 +435,8 @@ static void lockout(boot_inspect_t *out, boot_reason_t reason) {
   out->reason = reason;
   out->plan = BOOT_PLAN_LOCKOUT;
   out->valid = false;
+  /* Invariant: a locked-out result never authorizes an erase. */
+  out->erase_target_page = -1;
 }
 
 void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
@@ -355,14 +469,6 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
   int present = (h[0].present ? 1 : 0) + (h[1].present ? 1 : 0);
   if (present == 0) {
     if (hr[0] == BOOT_REASON_AMBIGUOUS_TRANSFER || hr[1] == BOOT_REASON_AMBIGUOUS_TRANSFER) {
-      for (int bank = 0; bank < 2; bank++) {
-        if (hr[bank] == BOOT_REASON_AMBIGUOUS_TRANSFER) {
-          int target = ambiguous_erase_target(&h[bank], bank);
-          if (target >= 0) {
-            out->erase_target_page = target;
-          }
-        }
-      }
       lockout(out, BOOT_REASON_AMBIGUOUS_TRANSFER);
       return;
     }
@@ -405,9 +511,13 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
       return;
     }
     if (hr[other] == BOOT_REASON_AMBIGUOUS_TRANSFER) {
-      int target = ambiguous_erase_target(&h[other], other);
-      if (target >= 0) {
-        out->erase_target_page = target;
+      bool io_error = false;
+      if (resume_erase_check(j, active, &h[active], other, &h[other], out, &io_error)) {
+        return;
+      }
+      if (io_error) {
+        lockout(out, BOOT_REASON_IO_ERROR);
+        return;
       }
       lockout(out, BOOT_REASON_AMBIGUOUS_TRANSFER);
       return;

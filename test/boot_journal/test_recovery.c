@@ -662,6 +662,7 @@ static void test_erase_target_page(void) {
   fill_bank_full(&g_image, 1, 2);
   setup(&g_image, true);
   boot_inspect_t r = inspect();
+  CHECK_EQ(r.status, BOOT_STATUS_OK);
   CHECK_EQ(r.plan, BOOT_PLAN_ROTATE);
   CHECK_EQ(r.erase_target_page, 0);
 
@@ -673,19 +674,51 @@ static void test_erase_target_page(void) {
   CHECK_EQ(r.plan, BOOT_PLAN_ROTATE);
   CHECK_EQ(r.erase_target_page, -1);
 
-  /* Interrupted erase: target page 0 erased, page 1 still holds the old
-   * predecessor. Only page 1 may be erased next, and the plan stays locked
-   * until the transfer logic of T5 exists. */
+  /* Interrupted erase with a valid full source and the complete old
+   * predecessor still in target page 1: all five section 4 conditions hold,
+   * so page 1 is the only page that may be erased next. */
   fixture_clear(&g_image);
   fill_bank_full(&g_image, 0, 1);
   fill_bank_full(&g_image, 1, 2);
   memset(g_image.pages[0], 0xFF, FLASH_PAGE_SIZE);
   setup(&g_image, true);
   r = inspect();
+  CHECK_EQ(r.status, BOOT_STATUS_OK);
+  CHECK_EQ(r.plan, BOOT_PLAN_ROTATE);
+  CHECK_EQ(r.next_counter, 127u);
+  CHECK_EQ(r.erase_target_page, 1);
+  CHECK(r.valid);
+
+  /* Only the A0 header erased: target page 1 is not the full predecessor. */
+  fixture_clear(&g_image);
+  fixture_write_header(&g_image, 0, 1, 0, BOOT_COMMIT_VALUE);
+  fill_bank_full(&g_image, 1, 2);
+  memset(g_image.pages[0], 0xFF, FLASH_PAGE_SIZE);
+  setup(&g_image, true);
+  r = inspect();
   CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
   CHECK_EQ(r.reason, BOOT_REASON_AMBIGUOUS_TRANSFER);
-  CHECK_EQ(r.erase_target_page, 1);
+  CHECK_EQ(r.erase_target_page, -1);
   CHECK(!r.valid);
+
+  /* Source not full: no transfer may be resumed. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 1, 1, 2, 64, 1, BOOT_COMMIT_VALUE);
+  memset(g_image.pages[0], 0xFF, FLASH_PAGE_SIZE);
+  setup(&g_image, true);
+  r = inspect();
+  CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+  CHECK_EQ(r.erase_target_page, -1);
+  CHECK(!r.valid);
+
+  /* Invariant on plain lockouts too. */
+  fixture_clear(&g_image);
+  setup(&g_image, true);
+  r = inspect();
+  CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+  CHECK_EQ(r.erase_target_page, -1);
 }
 
 int test_recovery_run(void) {
