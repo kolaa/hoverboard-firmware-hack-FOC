@@ -13,9 +13,10 @@
 void board_startup_early_inhibit(void);
 
 /* Read-only view of the bridge pin table (host test / diagnostics).
- * Port index: 0=A, 1=B, 2=C. Returns 1 for a valid entry. */
+ * Port index: 0=A, 1=B, 2=C; lowSide distinguishes OCxN from OCx.
+ * Returns 1 for a valid entry. */
 uint32_t board_startup_bridge_pin_count(void);
-int board_startup_bridge_pin(uint32_t i, uint8_t *port, uint16_t *pin, uint32_t *safeLevel);
+int board_startup_bridge_pin(uint32_t i, uint8_t *port, uint16_t *pin, uint32_t *safeLevel, int *lowSide);
 
 /* Verify the configured system clock against the selected profile. */
 int board_startup_clock_verify(void);

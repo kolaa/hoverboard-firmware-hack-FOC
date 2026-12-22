@@ -504,6 +504,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
             </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -852,12 +857,12 @@
               <IRAM>
                 <Type>0</Type>
                 <StartAddress>0x20000000</StartAddress>
-                <Size>0x2800</Size>
+                <Size>0xc000</Size>
               </IRAM>
               <IROM>
                 <Type>1</Type>
                 <StartAddress>0x8000000</StartAddress>
-                <Size>0x8000</Size>
+                <Size>0x40000</Size>
               </IROM>
               <XRAM>
                 <Type>0</Type>
@@ -1108,6 +1113,11 @@
               <FileName>control_rx.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -1783,6 +1793,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
             </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -2456,6 +2471,11 @@
               <FileName>control_rx.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -3131,6 +3151,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
             </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -3804,6 +3829,11 @@
               <FileName>control_rx.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -4479,6 +4509,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
             </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5153,6 +5188,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
             </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5757,6 +5797,11 @@
               <FileName>control_rx.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -6363,6 +6408,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
             </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -6967,6 +7017,11 @@
               <FileName>control_rx.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_stage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_stage.c</FilePath>
             </File>
           </Files>
         </Group>

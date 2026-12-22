@@ -3,6 +3,7 @@
 #include "board_profile.h"
 #include "board_safety.h"
 #include "board_startup.h"
+#include "power_stage.h"
 
 /* Cross-check the portable layout constants against the real HAL headers.
  * These are compile-time facts, not something read back from the chip. */
@@ -26,24 +27,33 @@ static void busy_wait(uint32_t loops) {
 }
 #define BUSY_50MS 400000u
 
-/* Safe level of every bridge input. Both the high side (OCx, polarity HIGH,
- * idle RESET) and the low side (OCxN, polarity LOW, idle SET) end at a low
- * pin while MOE=0; the gate-driver inputs are treated as active high. The
- * polarity and pull-ups must still be confirmed on real boards (T0), which
- * is why the level is explicit per pin instead of implicit. */
+/* Driver-input level of every bridge output. The level is the gate-off level
+ * of the board wiring (explicit per pin, currently assumed active high).
+ * This is NOT a claim about the timer idle state: for the low side
+ * OISxN=1 (OCNIdleState SET) and CCxNP=1 (OCNPolarity LOW), so the off-state
+ * pin level depends on whether polarity is applied in the off state. That is
+ * modelled in power_stage.c and is not proven; hardware acceptance stays
+ * closed until the schematic and measurements confirm it. */
 typedef struct {
   GPIO_TypeDef *port;
   uint16_t pin;
   uint32_t safeLevel;
+  power_stage_role_t role;
 } bridge_pin_t;
 
 static const bridge_pin_t bridgePins[] = {
-  { LEFT_TIM_UH_PORT,  LEFT_TIM_UH_PIN,  GPIO_PIN_RESET }, { LEFT_TIM_UL_PORT,  LEFT_TIM_UL_PIN,  GPIO_PIN_RESET },
-  { LEFT_TIM_VH_PORT,  LEFT_TIM_VH_PIN,  GPIO_PIN_RESET }, { LEFT_TIM_VL_PORT,  LEFT_TIM_VL_PIN,  GPIO_PIN_RESET },
-  { LEFT_TIM_WH_PORT,  LEFT_TIM_WH_PIN,  GPIO_PIN_RESET }, { LEFT_TIM_WL_PORT,  LEFT_TIM_WL_PIN,  GPIO_PIN_RESET },
-  { RIGHT_TIM_UH_PORT, RIGHT_TIM_UH_PIN, GPIO_PIN_RESET }, { RIGHT_TIM_UL_PORT, RIGHT_TIM_UL_PIN, GPIO_PIN_RESET },
-  { RIGHT_TIM_VH_PORT, RIGHT_TIM_VH_PIN, GPIO_PIN_RESET }, { RIGHT_TIM_VL_PORT, RIGHT_TIM_VL_PIN, GPIO_PIN_RESET },
-  { RIGHT_TIM_WH_PORT, RIGHT_TIM_WH_PIN, GPIO_PIN_RESET }, { RIGHT_TIM_WL_PORT, RIGHT_TIM_WL_PIN, GPIO_PIN_RESET },
+  { LEFT_TIM_UH_PORT,  LEFT_TIM_UH_PIN,  POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_HIGH_SIDE },
+  { LEFT_TIM_UL_PORT,  LEFT_TIM_UL_PIN,  POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_LOW_SIDE  },
+  { LEFT_TIM_VH_PORT,  LEFT_TIM_VH_PIN,  POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_HIGH_SIDE },
+  { LEFT_TIM_VL_PORT,  LEFT_TIM_VL_PIN,  POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_LOW_SIDE  },
+  { LEFT_TIM_WH_PORT,  LEFT_TIM_WH_PIN,  POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_HIGH_SIDE },
+  { LEFT_TIM_WL_PORT,  LEFT_TIM_WL_PIN,  POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_LOW_SIDE  },
+  { RIGHT_TIM_UH_PORT, RIGHT_TIM_UH_PIN, POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_HIGH_SIDE },
+  { RIGHT_TIM_UL_PORT, RIGHT_TIM_UL_PIN, POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_LOW_SIDE  },
+  { RIGHT_TIM_VH_PORT, RIGHT_TIM_VH_PIN, POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_HIGH_SIDE },
+  { RIGHT_TIM_VL_PORT, RIGHT_TIM_VL_PIN, POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_LOW_SIDE  },
+  { RIGHT_TIM_WH_PORT, RIGHT_TIM_WH_PIN, POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_HIGH_SIDE },
+  { RIGHT_TIM_WL_PORT, RIGHT_TIM_WL_PIN, POWER_STAGE_GATE_OFF_LEVEL, POWER_STAGE_LOW_SIDE  },
 };
 
 #define BRIDGE_PIN_COUNT (sizeof(bridgePins) / sizeof(bridgePins[0]))
@@ -59,11 +69,12 @@ static uint8_t port_index(GPIO_TypeDef *port) {
   return 0xFF;
 }
 
-int board_startup_bridge_pin(uint32_t i, uint8_t *port, uint16_t *pin, uint32_t *safeLevel) {
-  if (i >= BRIDGE_PIN_COUNT || !port || !pin || !safeLevel) return 0;
+int board_startup_bridge_pin(uint32_t i, uint8_t *port, uint16_t *pin, uint32_t *safeLevel, int *lowSide) {
+  if (i >= BRIDGE_PIN_COUNT || !port || !pin || !safeLevel || !lowSide) return 0;
   *port = port_index(bridgePins[i].port);
   *pin = bridgePins[i].pin;
   *safeLevel = bridgePins[i].safeLevel;
+  *lowSide = (bridgePins[i].role == POWER_STAGE_LOW_SIDE) ? 1 : 0;
   return *port != 0xFF;
 }
 
