@@ -43,6 +43,12 @@ jobs:
     - name: ELF checker negative tests
       shell: pwsh
       run: ./test/elf_checker_negative_tests.ps1 -Elf .pio/build/USART_ST_RC/firmware.elf
+    - name: MOE trace tests
+      shell: pwsh
+      run: ./test/moe_elf_tests.ps1
+    - name: MOE ELF mutation test
+      shell: pwsh
+      run: ./test/moe_elf_mutation_test.ps1
     - name: Firmware layout check (mandatory images)
       shell: pwsh
       run: |

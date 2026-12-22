@@ -1,8 +1,21 @@
 # Source-level MOE audit: no MOE/AOE set outside the single owner, including
-# full-register writes, LL macros, headers, drivers and assembly.
-# Usage: powershell -File test/check_moe_sources.ps1 [-SrcDir Src] [-IncDir Inc]
-param([string]$SrcDir = "Src", [string]$IncDir = "Inc")
+# full-register writes, SET_BIT, LL/vendor macros, headers, drivers and assembly.
+# Paths are resolved against the repository root, not the current directory.
+# Usage: powershell -File test/check_moe_sources.ps1 [-Root .] [-SrcDir Src] [-IncDir Inc]
+param(
+  [string]$Root = (Split-Path -Parent $PSScriptRoot),
+  [string]$SrcDir = "Src",
+  [string]$IncDir = "Inc"
+)
 $ErrorActionPreference = "Stop"
+
+function Resolve-UnderRoot([string]$p) {
+  if ([IO.Path]::IsPathRooted($p)) { return $p }
+  return (Join-Path $Root $p)
+}
+$srcPath = Resolve-UnderRoot $SrcDir
+$incPath = Resolve-UnderRoot $IncDir
+$drvPath = Resolve-UnderRoot "Drivers"
 
 $violations = @()
 function Add-Violation([string]$msg) { $script:violations += $msg }
@@ -22,6 +35,10 @@ function Test-Line([string]$file, [int]$n, [string]$line) {
       }
     }
   }
+  # SET_BIT-style write to BDTR.
+  if ($line -match 'SET_BIT\s*\([^,]*BDTR' -and $line -match '(MOE|AOE)') {
+    Add-Violation "${file}:${n}: SET_BIT on BDTR: $l"
+  }
 
   # Forbidden enable entry points and LL/vendor equivalents.
   if ($line -match 'HAL_TIM(Ex)?_PWMN?_Start\s*\(') { Add-Violation "${file}:${n}: HAL PWM start" }
@@ -29,34 +46,35 @@ function Test-Line([string]$file, [int]$n, [string]$line) {
   if ($line -match 'LL_TIM_EnableAllOutputs') { Add-Violation "${file}:${n}: LL_TIM_EnableAllOutputs" }
   if ($line -match 'TIM_CtrlPWMOutputs') { Add-Violation "${file}:${n}: TIM_CtrlPWMOutputs" }
   if ($line -match 'timer_primary_output_config') { Add-Violation "${file}:${n}: GD timer_primary_output_config" }
+  if ($line -match 'TIMER_CCHP' -and $line -match 'POEN') { Add-Violation "${file}:${n}: GD TIMER_CCHP POEN" }
 }
 
-foreach ($f in Get-ChildItem $SrcDir -Filter *.c) {
-  $n = 0
-  foreach ($line in (Get-Content $f.FullName)) { $n++; Test-Line $f.Name $n $line }
-}
-foreach ($f in Get-ChildItem $IncDir -Filter *.h) {
-  $n = 0
-  foreach ($line in (Get-Content $f.FullName)) { $n++; Test-Line $f.Name $n $line }
-}
-
-# Driver headers/sources outside the two HAL TIM files must not gain MOE sets.
-if (Test-Path "Drivers") {
-  Get-ChildItem Drivers -Recurse -Include *.c, *.h | ForEach-Object {
-    if ($_.Name -in @('stm32f1xx_hal_tim.c', 'stm32f1xx_hal_tim_ex.c', 'stm32f1xx_hal_tim.h', 'stm32f103xe.h')) { return }
+if (Test-Path $srcPath) {
+  foreach ($f in Get-ChildItem $srcPath -Filter *.c) {
     $n = 0
-    foreach ($line in (Get-Content $_.FullName)) {
-      $n++
-      if ($line -match 'BDTR\s*(\|=|=)' -and $line -match '(MOE|AOE)' -and $line -notmatch '&=') {
-        Add-Violation ("Drivers/{0}:{1}: MOE/AOE set: {2}" -f $_.Name, $n, $line.Trim())
-      }
-    }
+    foreach ($line in (Get-Content $f.FullName)) { $n++; Test-Line $f.Name $n $line }
+  }
+}
+if (Test-Path $incPath) {
+  foreach ($f in Get-ChildItem $incPath -Filter *.h) {
+    $n = 0
+    foreach ($line in (Get-Content $f.FullName)) { $n++; Test-Line $f.Name $n $line }
   }
 }
 
-# Assembly must not touch BDTR/MOE either.
-Get-ChildItem -Recurse -Include *.s, *.S -ErrorAction SilentlyContinue | ForEach-Object {
-  if ($_.FullName -match '\\\.pio\\') { return }
+# Drivers: same enable patterns, except the known HAL TIM implementation files.
+if (Test-Path $drvPath) {
+  Get-ChildItem $drvPath -Recurse -Include *.c, *.h | ForEach-Object {
+    if ($_.Name -in @('stm32f1xx_hal_tim.c', 'stm32f1xx_hal_tim_ex.c', 'stm32f1xx_hal_tim.h',
+                      'stm32f1xx_hal_tim_ex.h', 'stm32f1xx_ll_tim.h', 'stm32f103xe.h')) { return }
+    $n = 0
+    foreach ($line in (Get-Content $_.FullName)) { $n++; Test-Line $_.Name $n $line }
+  }
+}
+
+# Assembly anywhere in the repository must not touch BDTR/MOE.
+Get-ChildItem $Root -Recurse -Include *.s, *.S -ErrorAction SilentlyContinue | ForEach-Object {
+  if ($_.FullName -match '[\\/](\.pio|\.git|build)[\\/]') { return }
   $n = 0
   foreach ($line in (Get-Content $_.FullName)) {
     $n++

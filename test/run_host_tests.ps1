@@ -92,6 +92,16 @@ foreach ($t in $tests) {
   }
 }
 
+if (-not $Filter) {
+  # M07 trace checks that are PowerShell scripts rather than C executables.
+  $self = (Get-Process -Id $PID).Path
+  foreach ($scriptName in @("moe_elf_tests.ps1", "moe_elf_mutation_test.ps1")) {
+    Write-Host ("=== " + [IO.Path]::GetFileNameWithoutExtension($scriptName) + " ===")
+    & $self -NoProfile -File (Join-Path $PSScriptRoot $scriptName)
+    if ($LASTEXITCODE -ne 0) { $failed++ }
+  }
+}
+
 if ($failed -ne 0) {
   Write-Host "$failed test(s) failed"
   exit 1
