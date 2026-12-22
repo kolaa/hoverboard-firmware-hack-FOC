@@ -1,0 +1,36 @@
+/*
+ * Host test runner for the boot journal model.
+ *
+ * Usage: runner.exe [Quick]
+ * Quick runs every deterministic host test. Full and Replay arrive with the
+ * power-cut campaign (T6); asking for them now is an explicit error instead
+ * of a silent pass.
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "test_util.h"
+
+int test_flash_model_run(void);
+
+int test_failures = 0;
+
+int main(int argc, char **argv) {
+  const char *profile = (argc > 1) ? argv[1] : "Quick";
+  if (strcmp(profile, "Quick") != 0) {
+    printf("profile '%s' is not implemented yet (only Quick)\n", profile);
+    return 2;
+  }
+
+  int failed = 0;
+  int n = test_flash_model_run();
+  printf("flash_model: %s (%d failure(s))\n", n == 0 ? "PASS" : "FAIL", n);
+  failed += n;
+
+  if (failed != 0) {
+    printf("RESULT FAIL (%d)\n", failed);
+    return 1;
+  }
+  printf("RESULT PASS\n");
+  return 0;
+}
