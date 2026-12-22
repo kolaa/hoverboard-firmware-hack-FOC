@@ -1,62 +1,85 @@
 # ARM-12.2 results (host boot journal model, T1-T7)
 
-Status: **host model complete through T6; T7 integration done; the plan's full
-acceptance is INCOMPLETE** because the exhaustive `program16` mask manifest of
-the Full profile is not implemented.
+Status: host model complete through T6; T7 integration done; **Full is now
+implemented and passes when all 64 manifest segments are present**. The
+instrumented Full sanitizer pass has not been run (it is very expensive); the
+instrumented Campaign pass is green.
 
-## Environment
+## Tested revision and flags
 
-| Where | Compiler | Notes |
-|---|---|---|
-| Windows (PowerShell profiles) | MinGW-w64 GCC 15.2.0, x86_64-w64-mingw32 | no ASan/UBSan runtime (SANITIZER_UNAVAILABLE) |
-| Linux (WSL2, `test/run_boot_journal_tests.sh`) | Ubuntu GCC 15.2.0 | ASan and UBSan present and verified by two negative probes |
+- Revision: `5a20960` on `arm-12.2-host-model`.
+- Windows (PowerShell profiles): MinGW-w64 GCC 15.2.0, `-std=c11 -Wall -Wextra -Werror`.
+- Linux (WSL2, `run_boot_journal_tests.sh`): Ubuntu GCC 15.2.0, `-std=c11 -O2 -Wall -Wextra -Werror`.
+- Sanitizer build: `-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all`, with `ASAN_OPTIONS=halt_on_error=1` and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. Two separate negative probes (ASan heap overflow, UBSan signed overflow) must fire before the run is trusted.
+- Seeds: the campaign uses seeds 1..100 with `rng = seed*2654435761u + 1` and fixed corruption/mask constants, so every run is reproducible.
 
 ## What ran
 
 | Command | Result | Time |
 |---|---|---|
-| `test/run_boot_journal_tests.ps1 -Profile Quick` | PASS (5 suites) | 2.7 s |
-| `test/run_boot_journal_tests.ps1 -Profile Campaign` | PASS (5 suites, exhaustive feasible subset) | 4.1 s |
-| `test/run_boot_journal_tests.ps1 -Profile Full` | **INCOMPLETE**, exit 3 | - |
-| `test/run_host_tests.ps1` | PASS (5 existing suites + boot journal Quick) | - |
-| `bash test/run_boot_journal_tests.sh quick` | PASS | - |
-| `bash test/run_boot_journal_tests.sh campaign` | PASS | - |
-| `bash test/run_boot_journal_tests.sh full` | **INCOMPLETE**, exit 3 | - |
-| `bash test/run_boot_journal_tests.sh sanitize` | PASS under ASan+UBSan | - |
+| `run_boot_journal_tests.ps1 -Profile Quick` | PASS | 2.7 s |
+| `run_boot_journal_tests.ps1 -Profile Campaign` | PASS | 4.1 s |
+| `runner.exe Full` (64 segments already present) | PASS | aggregate < 1 s |
+| 64 x `runner.exe Full <i> 64` | 0 failures | 251.9 s total |
+| `run_host_tests.ps1` | PASS (5 existing suites + boot journal Quick) | - |
+| `bash run_boot_journal_tests.sh quick` | PASS | - |
+| `bash run_boot_journal_tests.sh sanitize` | PASS under ASan+UBSan (Campaign) | - |
+| `bash run_boot_journal_tests.sh full-all` | PASS, 64 segments + aggregate | 152.6 s |
 
-## Coverage (Campaign / sanitizer profile)
+Linux elapsed times not measured are shown as `-`.
 
-- 7 literal reference records (encode, decode, validation).
-- All 16 mirror-pair states plus the P subcases, holes, F00-F12 fixtures.
-- Transfer sweeps with real erase of non-empty A and B: every read error, every
-  `program16` (partial and no-change, plus complete-but-failed on commit
-  halfwords), every erase with 2,058 mask outcomes (all 1,025 halfword prefixes
-  and suffixes, 0x00, 0xAA, header/commit/CRC damage, seeded sparse masks) plus a
-  plain successful erase. Power-cut recovery is classified independently.
-- 1,024 single-bit corruptions (every bit of the header and last record, both
-  mirrors).
-- 100 seeds x 100 boots of the deterministic series with uniqueness history,
-  plus service failures and double faults. Minimum 300 publications required.
-- Counterexample capture is wired into the campaign and unit-tested with an
-  injected mismatch.
+## Full manifest
 
-Quick is the same suite with sampled masks (10 erase outcomes, every 8th bit,
-16 seeds x 40 boots) and is not a substitute for Campaign.
+- Total experiences: **4,279,928** (matches the plan estimate exactly), hash `CBA3B4D4`.
+- Outcome classes: ok = 2,559,483, expected lockout = 1,720,445, mismatches = 0.
+- 64 segments, each 66,873 or 66,874 experiences; aggregation rejects a missing segment, a hash mismatch, a gap/overlap, a mismatch count or an experience total that differs from the manifest.
+- Per-trace outcome counts (independently recomputed and matching the plan): F00 474,636; F01 476,932; F03 346,048; F04 951,300; F05 824,224; F06 888,576; F11 318,212.
+- Each trace builds a base image, captures the real program16/erase trace of a clean run, and enumerates every reachable program16 outcome `O` with `(O & T) == T` for both mirror copies, skipping halfwords already FFFF.
 
-## What was NOT run / not covered
+## Coverage
 
-- **Full is INCOMPLETE.** The plan's Full enumerates every reachable
-  `program16` outcome of the reference traces, estimated at 4,279,928 outcomes
-  for the seven traces. That manifest is not implemented; the runner prints
-  `FULL MANIFEST: INCOMPLETE` and exits 3 instead of claiming PASS. The
-  acceptance checklist item "Quick, Full, existing sets and a sanitizer build
-  passed" is therefore not met, although Quick, Campaign and the sanitizer
-  build are.
-- No physical STM32 Flash, no power supply, no BOR or brown-out behaviour. The
-  model covers a single fault; arbitrary rollback of the whole image, a
-  coordinated loss of both mirrors and unstable reads cannot be excluded with
-  four pages.
-- The erase mask family is not all 2^16384 bit subsets, and is not claimed to be.
+- 7 literal reference records; 16/16 mirror pairs; P subcases; holes; F00-F12.
+- Transfer sweeps with real erase of non-empty A and B: every read error, every program16, every erase with 2,058 masks (all 1,025 halfword prefixes and suffixes, `0x00`, `0xAA`, header/commit/CRC damage, seeded sparse masks) plus a plain erase.
+- 1,024 single-bit corruptions in Campaign (4 regions x 256 bits).
+- 100 seeds x 100 boots with uniqueness history (strictly increasing, no duplicates), service failures and double faults, at least 300 publications.
+- Counterexample capture is wired into the campaign and unit-tested with an injected mismatch.
+- Injections in Full: one experience per reachable program16 outcome on each reference trace, including every commit outcome.
+
+## Sensitivity (eight intentional defects from the plan)
+
+| Defect | How it is covered | Red demonstrated this round |
+|---|---|---|
+| publish after commit 0 | post-commit readback barrier test | yes (weakened readback -> 8 failures) |
+| repeat last V/V | uniqueness history, F09 | assertions only |
+| repeat V/P | pair table, F08 | assertions only |
+| erase active page | source-unchanged checks, J4 guard | assertions only |
+| transfer step 62 | range/adjacency checks, manifest counts | assertions only |
+| trust damaged mirror | 16-pair V/X, corruption sweep | assertions only |
+| wrap 0xFFFFFFFE | F11/F11b, uint64 arithmetic | yes (weakened bound -> 2 failures) |
+| permanent LOCKOUT | Full ok count 2,559,483 and campaign minimum publications | assertions only |
+
+"Assertions only" means the defect would be caught by an existing exact check,
+but it was not individually re-introduced in this round; the acceptance item
+"all eight intentional defects detected" is therefore not fully demonstrated.
+
+## Replay
+
+Not implemented. `runner` rejects `Replay`; the plan's Replay profile
+(one counterexample reproduced from `expected.json`) remains to be done.
+
+## Sanitizers
+
+ASan/UBSan are unavailable natively on Windows/MinGW (SANITIZER_UNAVAILABLE).
+The Linux environment reached through bash runs them successfully: the
+instrumented Campaign passes. The instrumented Full run was not performed;
+that is an explicit gap, not a pass.
+
+## Limitations
+
+- Single-fault model. Arbitrary rollback of the whole image, a coordinated loss
+  of both mirrors and unstable reads cannot be excluded with four pages.
+- No physical STM32 Flash, no power supply, no BOR/brown-out behaviour.
+- The erase mask family is not all 2^16384 bit subsets and is not claimed to be.
 
 ## Reproduce
 
@@ -68,7 +91,6 @@ powershell -NoProfile -File test/run_host_tests.ps1
 
 ```bash
 bash test/run_boot_journal_tests.sh quick
-bash test/run_boot_journal_tests.sh campaign
+bash test/run_boot_journal_tests.sh full-all   # 64 segments then aggregate
 bash test/run_boot_journal_tests.sh sanitize   # needs ASan/UBSan
-bash test/run_boot_journal_tests.sh full       # exits 3 (INCOMPLETE) today
 ```
