@@ -30,9 +30,14 @@ foreach ($line in (& $readelf -lW $elfPath)) {
 }
 if ($null -eq $vectorOffset) { Write-Host "FAIL: no LOAD contains 0x08000000"; exit 1 }
 
-$pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
-$powershellCmd = Get-Command powershell -ErrorAction SilentlyContinue
-$powershell = if ($pwshCmd) { $pwshCmd.Source } elseif ($powershellCmd) { $powershellCmd.Source } else { $null }
+# Re-run the checker with the current PowerShell executable when possible
+# (works for both pwsh on Linux and powershell.exe on Windows).
+$powershell = (Get-Process -Id $PID).Path
+if (-not $powershell) {
+  $pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+  $powershellCmd = Get-Command powershell -ErrorAction SilentlyContinue
+  $powershell = if ($pwshCmd) { $pwshCmd.Source } elseif ($powershellCmd) { $powershellCmd.Source } else { $null }
+}
 if (-not $powershell) { Write-Host "FAIL: neither pwsh nor powershell found"; exit 1 }
 function Invoke-Checker([string]$path) {
   # A failing checker writes to stderr; do not let PS 5 turn that into a
@@ -70,6 +75,29 @@ $patched = $original.Clone()
 [BitConverter]::GetBytes([uint32]0x00000000).CopyTo($patched, $vectorOffset + 4)
 [IO.File]::WriteAllBytes($tmp, $patched)
 Expect "reset vector=0x00000000 rejected" (Invoke-Checker $tmp) $true
+
+# B1-16: shift the physical load address of the vector segment by 0x100 while
+# keeping the virtual address and the contents. The vector words stay valid,
+# so the checker must catch the VMA/LMA mismatch and the missing physical
+# coverage on its own.
+$phoff     = [BitConverter]::ToUInt32($original, 0x1C)
+$phentsize = [BitConverter]::ToUInt16($original, 0x2A)
+$phnum     = [BitConverter]::ToUInt16($original, 0x2C)
+$patched = $original.Clone()
+$shifted = $false
+for ($i = 0; $i -lt $phnum; $i++) {
+  $ph = [int]$phoff + $i * $phentsize
+  if ([BitConverter]::ToUInt32($patched, $ph) -ne 1) { continue }   # PT_LOAD
+  $vaddr = [BitConverter]::ToUInt32($patched, $ph + 8)
+  if ($vaddr -ne 0x08000000) { continue }
+  $paddr = [BitConverter]::ToUInt32($patched, $ph + 12)
+  [BitConverter]::GetBytes([uint32]($paddr + 0x100)).CopyTo($patched, $ph + 12)
+  $shifted = $true
+  break
+}
+if (-not $shifted) { Write-Host "FAIL: vector PT_LOAD not found for the Paddr shift"; $failures++ }
+[IO.File]::WriteAllBytes($tmp, $patched)
+Expect "physical load address shifted by 0x100 rejected" (Invoke-Checker $tmp) $true
 
 Remove-Item $tmp -ErrorAction SilentlyContinue
 $mainC = Join-Path (Split-Path -Parent $PSScriptRoot) "Src/main.c"

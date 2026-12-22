@@ -14,7 +14,6 @@ function Find-Tool([string]$name, [string]$fallback) {
   return $null
 }
 $readelf = Find-Tool 'arm-none-eabi-readelf' 'D:\.platformio\packages\toolchain-gccarmnoneeabi\bin\arm-none-eabi-readelf.exe'
-$objcopy = Find-Tool 'arm-none-eabi-objcopy' 'D:\.platformio\packages\toolchain-gccarmnoneeabi\bin\arm-none-eabi-objcopy.exe'
 if (-not $readelf) { Write-Host "FAIL: arm-none-eabi-readelf not found"; exit 1 }
 
 $header = & $readelf -hW $elfPath
@@ -36,6 +35,7 @@ foreach ($line in $program) {
     # Flags can be "R E" (two tokens); the last token is the alignment.
     $flags = ($t[6..($t.Count - 2)] -join ' ')
     $segments += [pscustomobject]@{
+      Offset     = [Convert]::ToUInt64($t[1], 16)
       Vaddr      = [Convert]::ToUInt64($t[2], 16)
       Paddr      = [Convert]::ToUInt64($t[3], 16)
       Filesz     = [Convert]::ToUInt64($t[4], 16)
@@ -45,51 +45,53 @@ foreach ($line in $program) {
   }
 }
 
-# Both vector words must come from the loaded image, not from e_entry.
+$errors = @()
+
+# The vector table must be file-backed at PHYSICAL 0x08000000..0x08000007 and
+# its VMA must equal its LMA. The words are read directly from the ELF file at
+# the computed offset, never from a section dump or from e_entry.
+$vectorSeg = $null
+foreach ($s in $segments) {
+  if ($s.Filesz -ge 8 -and $s.Paddr -le 0x08000000 -and (0x08000000 + 8) -le ($s.Paddr + $s.Filesz)) {
+    $vectorSeg = $s
+    break
+  }
+}
+
 $msp = $null
 $resetVector = $null
-$imageBaseOk = $false
-if ($segments.Count -gt 0) {
-  $minAddr = ($segments | Measure-Object -Property Vaddr -Minimum).Minimum
-  $imageBaseOk = ($minAddr -eq 0x08000000)
-}
-
-if ($objcopy -and $imageBaseOk) {
-  $binPath = Join-Path ([IO.Path]::GetTempPath()) ("layout_" + [guid]::NewGuid().ToString('N') + ".bin")
-  & $objcopy -O binary $elfPath $binPath
-  if ($LASTEXITCODE -eq 0 -and (Test-Path $binPath)) {
-    $bytes = [IO.File]::ReadAllBytes($binPath)
-    if ($bytes.Length -ge 8) {
-      $msp = [BitConverter]::ToUInt32($bytes, 0)
-      $resetVector = [BitConverter]::ToUInt32($bytes, 4)
-    }
-    Remove-Item $binPath -ErrorAction SilentlyContinue
+if ($null -eq $vectorSeg) {
+  $errors += "no file-backed PT_LOAD covers physical 0x08000000..0x08000007"
+} else {
+  if ($vectorSeg.Vaddr -ne $vectorSeg.Paddr) {
+    $errors += ("vector-table segment VMA 0x{0:X8} != LMA 0x{1:X8}" -f $vectorSeg.Vaddr, $vectorSeg.Paddr)
+  }
+  $fileOffset = $vectorSeg.Offset + (0x08000000 - $vectorSeg.Paddr)
+  $elfBytes = [IO.File]::ReadAllBytes($elfPath)
+  if (($fileOffset + 8) -le $elfBytes.Length) {
+    $msp = [BitConverter]::ToUInt32($elfBytes, [int]$fileOffset)
+    $resetVector = [BitConverter]::ToUInt32($elfBytes, [int]$fileOffset + 4)
+  } else {
+    $errors += "vector words lie outside the ELF file"
   }
 }
-if ($null -eq $msp -or $null -eq $resetVector) {
-  # Hex-dump fallback, tolerant of addresses printed without 0x.
-  $vectorDump = & $readelf -x .isr_vector $elfPath
-  if ($LASTEXITCODE -eq 0) {
-    $msp = Read-VectorWordFromHexDump -Lines $vectorDump -WordIndex 0
-    $resetVector = Read-VectorWordFromHexDump -Lines $vectorDump -WordIndex 1
-  }
-}
-if ($null -eq $msp -or $null -eq $resetVector) {
-  Write-Host "FAIL: cannot read the initial MSP and reset vector from $elfPath"
-  exit 1
-}
 
-$errors = @()
 $errors += Test-LayoutHeader -Class $class -Machine $machine -Type $type -Entry $entry
-$errors += Test-LayoutSegments -Segments $segments -Msp $msp
-$errors += Test-Vectors -Msp $msp -ResetVector $resetVector -Entry $entry -Segments $segments
+$errors += Test-LayoutSegments -Segments $segments -Msp $(if ($null -ne $msp) { $msp } else { 0 })
+if ($null -ne $msp -and $null -ne $resetVector) {
+  $errors += Test-Vectors -Msp $msp -ResetVector $resetVector -Entry $entry -Segments $segments
+}
 
 foreach ($s in $segments) {
   if ($s.Memsz -gt 0) {
     Write-Host ("LOAD v=0x{0:X8} p=0x{1:X8} file=0x{2:X} mem=0x{3:X} exec={4}" -f $s.Vaddr, $s.Paddr, $s.Filesz, $s.Memsz, $s.Executable)
   }
 }
-Write-Host ("entry=0x{0:X8} MSP=0x{1:X8} reset=0x{2:X8}" -f $entry, $msp, $resetVector)
+if ($null -ne $msp -and $null -ne $resetVector) {
+  Write-Host ("entry=0x{0:X8} MSP=0x{1:X8} reset=0x{2:X8}" -f $entry, $msp, $resetVector)
+} else {
+  Write-Host ("entry=0x{0:X8} MSP/reset could not be read" -f $entry)
+}
 
 if ($errors.Count) {
   foreach ($e in $errors) { Write-Host "FAIL: $e" }
