@@ -721,6 +721,41 @@ static void test_erase_target_page(void) {
   CHECK_EQ(r.erase_target_page, -1);
 }
 
+static void test_unprovisioned_resume_erase(void) {
+  /* Bank A is the source (g3). Target page B0 is erased, B1 still holds the
+   * g2 predecessor: without the witness this used to authorize erasing B1. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  fill_bank_full(&g_image, 0, 3);
+  memset(g_image.pages[2], 0xFF, FLASH_PAGE_SIZE);
+  setup(&g_image, false);
+  boot_inspect_t r = inspect();
+  CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+  CHECK_EQ(r.reason, BOOT_REASON_EMPTY_UNPROVISIONED);
+  CHECK_EQ(r.erase_target_page, -1);
+  CHECK(!r.valid);
+
+  /* The same snapshot with the witness is a legal resume of page 3. */
+  setup(&g_image, true);
+  r = inspect();
+  CHECK_EQ(r.status, BOOT_STATUS_OK);
+  CHECK_EQ(r.plan, BOOT_PLAN_ROTATE);
+  CHECK_EQ(r.erase_target_page, 3);
+
+  /* Bank B is the source (g2). Target page A0 is erased, A1 holds g1. */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fill_bank_full(&g_image, 1, 2);
+  memset(g_image.pages[0], 0xFF, FLASH_PAGE_SIZE);
+  setup(&g_image, false);
+  r = inspect();
+  CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+  CHECK_EQ(r.reason, BOOT_REASON_EMPTY_UNPROVISIONED);
+  CHECK_EQ(r.erase_target_page, -1);
+  CHECK(!r.valid);
+}
+
 int test_recovery_run(void) {
   int start = test_failures;
   test_oracle_against_literals();
@@ -737,5 +772,6 @@ int test_recovery_run(void) {
   test_commit_order();
   test_predecessor_required_on_append();
   test_erase_target_page();
+  test_unprovisioned_resume_erase();
   return test_failures - start;
 }

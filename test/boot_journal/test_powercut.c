@@ -260,6 +260,11 @@ static void run_cut_sweep(const flash_image_t *base, uint32_t first_number) {
   int count = capture_trace(ops, 64);
   CHECK(count > 0);
   CHECK(count <= 32); /* at most 32 program16 per mirrored pair */
+  if (count < 2) {
+    /* Abort: the commit checks below would index out of bounds. */
+    test_failures++;
+    return;
+  }
   CHECK_EQ(ops[count - 2].offset, ops[count - 1].offset);
   CHECK_EQ(ops[count - 2].offset % BOOT_SLOT_SIZE, 30); /* the commit halfword */
   CHECK_EQ(ops[count - 2].page, 0);
@@ -291,9 +296,16 @@ static void run_cut_sweep(const flash_image_t *base, uint32_t first_number) {
       restart_context(&recovered);
       boot_alloc_t rec = allocate(&recovered);
       if (expected > 63u) {
-        /* Bank is full: that needs the transfer stage, so T4 refuses. */
+        /* Bank is full: the snapshot must be a clean rotation, not damage,
+         * and T4 refuses only because transfers are not implemented yet. */
         CHECK(!rec.valid);
         CHECK_EQ(rec.counter, 0u);
+        CHECK_EQ(rec.reason, BOOT_REASON_AMBIGUOUS_TRANSFER);
+        boot_inspect_t s = inspect_now();
+        CHECK_EQ(s.status, BOOT_STATUS_OK);
+        CHECK_EQ(s.plan, BOOT_PLAN_ROTATE);
+        CHECK_EQ(s.next_counter, 64u);
+        CHECK_EQ(s.erase_target_page, -1); /* target B is fully erased */
       } else {
         CHECK_EQ(rec.counter, expected);
         CHECK(rec.valid);
@@ -396,6 +408,115 @@ static void test_commit_readback_barrier(void) {
   CHECK_EQ(r.counter, 0u);
 }
 
+typedef struct {
+  int page;
+  int offset;
+} read_trace_t;
+
+static int capture_reads(read_trace_t *ops, int capacity) {
+  int n = 0;
+  for (size_t i = 0; i < g_flash.journal_len && n < capacity; i++) {
+    flash_op_t op;
+    int page;
+    int offset;
+    uint16_t value;
+    flash_result_t result;
+    if (!flash_journal_op_at(&g_flash, i, &op, &page, &offset, &value, &result)) {
+      break;
+    }
+    if (op == FLASH_OP_READ) {
+      ops[n].page = page;
+      ops[n].offset = offset;
+      n++;
+    }
+  }
+  return n;
+}
+
+/* Permanent error-injection sweep: every read and every program16 of a real
+ * allocate_once run is failed once, in both banks. Each failure must refuse
+ * publication; the next context must recover with the exact expected number.
+ */
+static void run_error_injection(const flash_image_t *base, uint32_t first_number) {
+  flash_init(&g_flash, 0xFF);
+  flash_load_image(&g_flash, base);
+  flash_reset_journal(&g_flash);
+  boot_journal_t clean;
+  restart_context(&clean);
+  boot_alloc_t out = allocate(&clean);
+  CHECK(out.valid);
+  CHECK_EQ(out.counter, first_number);
+
+  static read_trace_t reads[4096];
+  int read_count = capture_reads(reads, 4096);
+  trace_op_t progs[64];
+  int prog_count = capture_trace(progs, 64);
+  CHECK(read_count > 0);
+  CHECK(prog_count > 0);
+
+  for (int k = 0; k < read_count; k++) {
+    flash_init(&g_flash, 0xFF);
+    flash_load_image(&g_flash, base);
+    flash_reset_journal(&g_flash);
+    int skip = 0;
+    for (int i = 0; i < k; i++) {
+      if (reads[i].page == reads[k].page && reads[i].offset == reads[k].offset) {
+        skip++;
+      }
+    }
+    flash_inject_io_error_after(&g_flash, FLASH_OP_READ, reads[k].page, reads[k].offset, skip, 1);
+    boot_journal_t ctx;
+    restart_context(&ctx);
+    boot_alloc_t r = allocate(&ctx);
+    CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+    CHECK_EQ(r.reason, BOOT_REASON_IO_ERROR);
+    CHECK(!r.valid);
+    CHECK_EQ(r.counter, 0u);
+  }
+
+  for (int k = 0; k < prog_count; k++) {
+    flash_init(&g_flash, 0xFF);
+    flash_load_image(&g_flash, base);
+    flash_reset_journal(&g_flash);
+    flash_inject_io_error(&g_flash, FLASH_OP_PROGRAM16, progs[k].page, progs[k].offset, 1);
+    boot_journal_t ctx;
+    restart_context(&ctx);
+    boot_alloc_t r = allocate(&ctx);
+    CHECK_EQ(r.status, BOOT_STATUS_LOCKOUT);
+    CHECK(!r.valid);
+    CHECK_EQ(r.counter, 0u);
+
+    /* A repeated call after a real write error does no I/O at all. */
+    size_t before = g_flash.journal_len;
+    boot_alloc_t again = allocate(&ctx);
+    CHECK_EQ(again.reason, BOOT_REASON_ALREADY_ATTEMPTED);
+    CHECK_EQ(g_flash.journal_len, before);
+
+    /* Recovery publishes exactly the next number. */
+    boot_journal_t recovered;
+    restart_context(&recovered);
+    boot_alloc_t r2 = allocate(&recovered);
+    uint32_t expected = (k == 0) ? first_number : first_number + 1;
+    CHECK_EQ(r2.counter, expected);
+    CHECK(r2.valid);
+  }
+}
+
+static void test_direct_error_injection(void) {
+  /* Bank A active. */
+  fixture_clear(&g_image);
+  fixture_write_header(&g_image, 0, 1, 0, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 0, 1, 1, 1, 1, BOOT_COMMIT_VALUE);
+  run_error_injection(&g_image, 2);
+
+  /* Bank B active (predecessor A fully used). */
+  fixture_clear(&g_image);
+  fill_bank_full(&g_image, 0, 1);
+  fixture_write_header(&g_image, 1, 2, 63, BOOT_COMMIT_VALUE);
+  fixture_write_record(&g_image, 1, 1, 2, 64, 1, BOOT_COMMIT_VALUE);
+  run_error_injection(&g_image, 65);
+}
+
 int test_powercut_run(void) {
   int start = test_failures;
   test_basic_issuance();
@@ -405,5 +526,6 @@ int test_powercut_run(void) {
   test_power_cut_at_every_program16();
   test_verify_failure();
   test_commit_readback_barrier();
+  test_direct_error_injection();
   return test_failures - start;
 }

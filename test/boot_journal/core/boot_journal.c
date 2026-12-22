@@ -297,10 +297,11 @@ static bool page_is_erased(boot_journal_t *j, int page, bool *erased) {
   return true;
 }
 
-/* ARM-12.1 section 4, "check before resuming the second erase". The target
- * page 0 is already erased and page 1 still holds the immediate predecessor.
- * Erasing page 1 is allowed only when every precondition holds. Returns false
- * for a non-admissible snapshot; *io_error distinguishes a read failure. */
+/* ARM-12.1 section 4 and ARM-12.2 section 4, "check before resuming the
+ * second erase". The target page 0 is already erased and page 1 still holds
+ * the immediate predecessor. Erasing page 1 is allowed only when every
+ * precondition holds. Returns false for a non-admissible snapshot;
+ * *io_error distinguishes a read failure. */
 static bool resume_erase_check(boot_journal_t *j, int source, const bank_header_t *hs, int target,
                                const bank_header_t *ht, boot_inspect_t *out, bool *io_error) {
   *io_error = false;
@@ -452,6 +453,13 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
     return;
   }
 
+  /* The external provisioning witness gates every permissive transition,
+   * including the resume-erase path. */
+  if (!j->provisioned) {
+    lockout(out, BOOT_REASON_EMPTY_UNPROVISIONED);
+    return;
+  }
+
   bank_header_t h[2];
   boot_reason_t hr[2];
   for (int bank = 0; bank < 2; bank++) {
@@ -563,11 +571,7 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
   }
 
   /* The external provisioning witness is required before any permissive
-   * plan, whatever the bank already contains. */
-  if (!j->provisioned) {
-    lockout(out, BOOT_REASON_EMPTY_UNPROVISIONED);
-    return;
-  }
+   * plan, whatever the bank already contains. (Checked at the entry now.) */
 
   out->bank = active;
   out->generation = h[active].generation;
@@ -756,7 +760,11 @@ void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
     return;
   }
 
-  uint32_t slot64 = (uint64_t)scan.next_counter - (uint64_t)scan.previous_limit;
+  uint64_t slot64 = (uint64_t)scan.next_counter - (uint64_t)scan.previous_limit;
+  if (slot64 < 1 || slot64 > BOOT_ENTRY_SLOTS) {
+    out->reason = BOOT_REASON_BAD_HEADER;
+    return;
+  }
   boot_reason_t r = write_pair(j, scan.bank, scan.generation, scan.next_counter, (uint16_t)slot64);
   if (r != BOOT_REASON_NONE) {
     out->reason = r;
