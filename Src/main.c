@@ -32,13 +32,16 @@
 #include "comms.h"
 #include "control_safety.h"
 #include "crc16.h"
+#include "board_profile.h"
+#include "board_safety.h"
+#include "board_startup.h"
 
 #if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)
 #include "hd44780.h"
 #endif
 
 void SystemClock_Config(void);
-static void MX_IWDG_Init(void);
+static HAL_StatusTypeDef MX_IWDG_Init(void);
 void iwdgRefresh(void);
 
 //------------------------------------------------------------------------
@@ -398,6 +401,9 @@ static ControlSafety motorSafety;
 int main(void) {
 
   HAL_Init();
+  /* Safe GPIO before any alternate function, and MOE/AOE forced off. */
+  board_startup_early_inhibit();
+  board_safety_init();
   readResetReason();        // capture and clear the reset cause before anything else
   __HAL_RCC_AFIO_CLK_ENABLE();
   HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_4);
@@ -418,6 +424,9 @@ int main(void) {
   HAL_NVIC_SetPriority(SysTick_IRQn, 0, 0);
 
   SystemClock_Config();
+  if (!board_startup_clock_verify()) {
+    board_startup_fail(BOARD_DIAG_CLOCK_INIT);
+  }
 
   /* Enable the DWT cycle counter (used to measure the FOC interrupt duration) */
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
@@ -425,22 +434,29 @@ int main(void) {
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
   focBudgetCycles = SystemCoreClock / PWM_FREQ;   // FOC interrupt time budget in CPU cycles
 
-  MX_IWDG_Init();             // Independent watchdog: reset the board if the firmware hangs
+  /* Independent watchdog: reset the board if the firmware hangs. The
+   * configuration is verified by readback before anything else runs. */
+  if (MX_IWDG_Init() != HAL_OK || !board_startup_watchdog_verify()) {
+    board_startup_fail(BOARD_DIAG_WATCHDOG_INIT);
+  }
 
   HAL_Delay(STARTUP_DELAY_MS); // Wait to prevent spurious power-on when MCU is briefly back-powered (e.g. via UART). If the supply disappears, the MCU will simply lose power and not latch on.
 
   __HAL_RCC_DMA1_CLK_DISABLE();
   MX_GPIO_Init();
+  board_startup_power_hold();   // power latch only; the bridges stay inhibited
+  BLDC_Init();         // BLDC Controller Init (sets the default limits)
+  Input_Lim_Init();    // Input Limitations Init
+  Input_Init();        // Input Init (UART/PPM/PWM, no EEPROM)
+  if (!configLoad()) { // EEPROM read is separate from Input_Init
+    #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
+    printf("CONFIG_INVALID: EEPROM read failed, outputs stay inhibited\r\n");
+    #endif
+    board_startup_fail(BOARD_DIAG_CONFIG_INVALID);
+  }
   MX_TIM_Init();
   MX_ADC1_Init();
   MX_ADC2_Init();
-  BLDC_Init();        // BLDC Controller Init
-
-  #ifndef DISABLE_BUTTON
-  HAL_GPIO_WritePin(OFF_PORT, OFF_PIN, GPIO_PIN_SET);   // Activate Latch
-  #endif
-  Input_Lim_Init();   // Input Limitations Init
-  Input_Init();       // Input Init
 
   #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
   printf("Firmware %u.%u.%u (%s), reset reason: 0x%04X\r\n",
@@ -501,6 +517,11 @@ int main(void) {
   #ifndef VARIANT_TRANSPOTTER
   ControlSafety_Init(&motorSafety);
   #endif
+  /* All early checks passed: allow the normal arming path to drive outputs.
+   * Any latched reason keeps the image inhibited for its whole lifetime. */
+  if (!board_safety_authorize_startup()) {
+    board_startup_fail(BOARD_DIAG_OUTPUT_INHIBIT);
+  }
   /* Firmware info is requested here, after all the blocking startup
    * operations (melody, ...), so it is not overwritten by the periodic
    * diagnostics before being sent. */
@@ -589,7 +610,9 @@ int main(void) {
         printf("-- Motors enabled --\r\n");
         #endif
       }
-      enable = safeOut.armed;
+      /* The output-inhibit latch is the last word: a diagnostic image can
+       * never enable the bridges, whatever ARM state was requested. */
+      enable = (uint8_t)board_safety_allow_enable(safeOut.armed);
       sendArmStateIfChanged();            // report arm state changes to the ROS2 driver
 
       // ####### VARIANT_HOVERCAR #######
@@ -989,12 +1012,12 @@ void iwdgRefresh(void) {
   HAL_IWDG_Refresh(&hiwdg);
 }
 
-static void MX_IWDG_Init(void) {
+static HAL_StatusTypeDef MX_IWDG_Init(void) {
   __HAL_DBGMCU_FREEZE_IWDG();                  // stop counting when the core is halted by the debugger
   hiwdg.Instance       = IWDG;
   hiwdg.Init.Prescaler = IWDG_PRESCALER_64;
   hiwdg.Init.Reload    = 4095;
-  HAL_IWDG_Init(&hiwdg);
+  return HAL_IWDG_Init(&hiwdg);
 }
 
 // ===========================================================

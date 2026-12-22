@@ -71,6 +71,7 @@ typedef struct {
 void BLDC_Init(void);
 void Input_Lim_Init(void);
 void Input_Init(void);
+int  configLoad(void);
 void UART_DisableRxErrors(UART_HandleTypeDef *huart);
 
 // General Functions

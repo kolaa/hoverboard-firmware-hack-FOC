@@ -374,29 +374,11 @@ void Input_Lim_Init(void) {     // Input Limitations - ! Do NOT touch !
   }
 #endif
 
-void Input_Init(void) {
-  #if defined(CONTROL_PPM_LEFT) || defined(CONTROL_PPM_RIGHT)
-    PPM_Init();
-  #endif
-
- #if defined(CONTROL_PWM_LEFT) || defined(CONTROL_PWM_RIGHT)
-    PWM_Init();
-  #endif
-
-  #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
-    UART2_Init();
-  #endif
-  #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(FEEDBACK_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
-    UART3_Init();
-  #endif
-  #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
-    HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, sizeof(rx_buffer_L));
-    UART_DisableRxErrors(&huart2);
-  #endif
-  #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
-    HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, sizeof(rx_buffer_R));
-    UART_DisableRxErrors(&huart3);
-  #endif
+/* Load the saved configuration. Kept out of Input_Init so the startup code can
+ * decide on its own whether the EEPROM result is trustworthy before it enables
+ * any command handler. Returns 0 if the EEPROM backend reported an error. */
+int configLoad(void) {
+  int ok = 1;
 
   #if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
     uint16_t writeCheck = 0, readVal = 0;
@@ -412,10 +394,10 @@ void Input_Init(void) {
       if (eeReadValue(2, &readVal)) { rtP_Left.n_max    = rtP_Right.n_max    = (int16_t)readVal; }
       for (uint8_t i=0; i<INPUTS_NR; i++) {
         uint16_t t1, in1min, in1mid, in1max, t2, in2min, in2mid, in2max;
-        uint8_t ok = eeReadValue( 3+8*i, &t1)     & eeReadValue( 4+8*i, &in1min) & eeReadValue( 5+8*i, &in1mid) & eeReadValue( 6+8*i, &in1max)
+        uint8_t okFields = eeReadValue( 3+8*i, &t1)     & eeReadValue( 4+8*i, &in1min) & eeReadValue( 5+8*i, &in1mid) & eeReadValue( 6+8*i, &in1max)
                    & eeReadValue( 7+8*i, &t2)     & eeReadValue( 8+8*i, &in2min) & eeReadValue( 9+8*i, &in2mid) & eeReadValue(10+8*i, &in2max);
         /* Accept the stored values only if they are plausible, keep config.h values otherwise */
-        if (ok && t1 <= 3 && t2 <= 3 &&
+        if (okFields && t1 <= 3 && t2 <= 3 &&
             (int16_t)in1max > (int16_t)in1min && (int16_t)in2max > (int16_t)in2min) {
           input1[i].typ = (uint8_t)t1;  input1[i].min = (int16_t)in1min;  input1[i].mid = (int16_t)in1mid;  input1[i].max = (int16_t)in1max;
           input2[i].typ = (uint8_t)t2;  input2[i].min = (int16_t)in2min;  input2[i].mid = (int16_t)in2mid;  input2[i].max = (int16_t)in2max;
@@ -458,6 +440,7 @@ void Input_Init(void) {
       }
     }
     HAL_FLASH_Lock();
+    if (eeStatus != 0) { ok = 0; }
   #endif
 
   #ifdef VARIANT_TRANSPOTTER
@@ -475,6 +458,34 @@ void Input_Init(void) {
     if (setDistance < 20 || setDistance > 260) {
       setDistance = 100;           // default 1.0 m
     }
+    if (eeStatus != 0) { ok = 0; }
+  #endif
+
+  return ok;
+}
+
+void Input_Init(void) {
+  #if defined(CONTROL_PPM_LEFT) || defined(CONTROL_PPM_RIGHT)
+    PPM_Init();
+  #endif
+
+ #if defined(CONTROL_PWM_LEFT) || defined(CONTROL_PWM_RIGHT)
+    PWM_Init();
+  #endif
+
+  #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    UART2_Init();
+  #endif
+  #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(FEEDBACK_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    UART3_Init();
+  #endif
+  #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, sizeof(rx_buffer_L));
+    UART_DisableRxErrors(&huart2);
+  #endif
+  #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, sizeof(rx_buffer_R));
+    UART_DisableRxErrors(&huart3);
   #endif
 
   #if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)

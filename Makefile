@@ -42,6 +42,9 @@ Src/comms.c \
 Src/util.c \
 Src/main.c \
 Src/bldc.c \
+Src/board_profile.c \
+Src/board_safety.c \
+Src/board_startup.c \
 Src/eeprom.c \
 Src/hd44780.c \
 Src/pcf8574.c \
@@ -88,7 +91,8 @@ AS_DEFS =
 # C defines
 C_DEFS =  \
 -DUSE_HAL_DRIVER \
--DSTM32F103xE
+-DSTM32F103xE \
+-DBOARD_PROFILE_USART_ST_RC
 
 
 # AS includes

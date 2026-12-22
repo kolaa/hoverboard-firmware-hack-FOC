@@ -27,6 +27,7 @@
 #include "setup.h"
 #include "config.h"
 #include "util.h"
+#include "board_safety.h"
 
 // Matlab includes and defines - from auto-code generation
 // ###############################################################################
@@ -168,7 +169,8 @@ void DMA1_Channel1_IRQHandler(void) {
   }
 
   /* Make sure to stop BOTH motors in case of an error */
-  enableFin = enable && !rtY_Left.z_errCode && !rtY_Right.z_errCode && !controlTimeoutLatched;
+  enableFin = enable && !rtY_Left.z_errCode && !rtY_Right.z_errCode && !controlTimeoutLatched
+              && board_safety_allow_enable(1);
 
   // Disable PWM when current limit is reached (current chopping)
   // This is the Level 2 of current protection. The Level 1 should kick in first given by I_MOT_MAX

@@ -1,0 +1,118 @@
+#include "stm32f1xx_hal.h"
+#include "defines.h"
+#include "board_profile.h"
+#include "board_safety.h"
+#include "board_startup.h"
+
+/* Independent of SysTick. Roughly 50 ms at 64 MHz for one loop. */
+static void busy_wait(uint32_t loops) {
+  volatile uint32_t n = loops;
+  while (n--) {
+    __NOP();
+  }
+}
+#define BUSY_50MS 400000u
+
+void board_startup_early_inhibit(void) {
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+
+  GPIO_InitTypeDef gpio = {0};
+  gpio.Mode  = GPIO_MODE_OUTPUT_PP;
+  gpio.Pull  = GPIO_NOPULL;
+  gpio.Speed = GPIO_SPEED_FREQ_HIGH;
+
+  static const struct { GPIO_TypeDef *port; uint16_t pin; } bridgePins[] = {
+    { LEFT_TIM_UH_PORT,  LEFT_TIM_UH_PIN  }, { LEFT_TIM_UL_PORT,  LEFT_TIM_UL_PIN  },
+    { LEFT_TIM_VH_PORT,  LEFT_TIM_VH_PIN  }, { LEFT_TIM_VL_PORT,  LEFT_TIM_VL_PIN  },
+    { LEFT_TIM_WH_PORT,  LEFT_TIM_WH_PIN  }, { LEFT_TIM_WL_PORT,  LEFT_TIM_WL_PIN  },
+    { RIGHT_TIM_UH_PORT, RIGHT_TIM_UH_PIN }, { RIGHT_TIM_UL_PORT, RIGHT_TIM_UL_PIN },
+    { RIGHT_TIM_VH_PORT, RIGHT_TIM_VH_PIN }, { RIGHT_TIM_VL_PORT, RIGHT_TIM_VL_PIN },
+    { RIGHT_TIM_WH_PORT, RIGHT_TIM_WH_PIN }, { RIGHT_TIM_WL_PORT, RIGHT_TIM_WL_PIN },
+  };
+  for (unsigned i = 0; i < sizeof(bridgePins) / sizeof(bridgePins[0]); i++) {
+    HAL_GPIO_WritePin(bridgePins[i].port, bridgePins[i].pin, GPIO_PIN_RESET);
+    HAL_GPIO_Init(bridgePins[i].port, &gpio);
+  }
+
+  /* LED for diagnostics: output low. */
+  HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
+  gpio.Pin = LED_PIN;
+  HAL_GPIO_Init(LED_PORT, &gpio);
+
+  /* The timer clocks must be on before MOE/AOE can be forced off. */
+  __HAL_RCC_TIM1_CLK_ENABLE();
+  __HAL_RCC_TIM8_CLK_ENABLE();
+  TIM1->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  TIM8->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+}
+
+int board_startup_clock_verify(void) {
+  const board_profile_t *p = board_profile_get();
+
+  board_observed_t o = {0};
+  o.sysclk_hz = HAL_RCC_GetSysClockFreq();
+  o.pclk2_hz  = HAL_RCC_GetPCLK2Freq();
+
+#if defined(BOARD_PROFILE_USART_ST_RC)
+  /* Full readback of what SystemClock_Config claims to set. */
+  uint32_t cfgr = RCC->CFGR;
+  if ((cfgr & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) return 0;
+  if ((cfgr & RCC_CFGR_PLLSRC) == 0) return 0;                       /* HSI/2 */
+  if ((((cfgr & RCC_CFGR_PLLMULL) >> 18) + 2u) != 16u) return 0;     /* x16 */
+  if ((cfgr & RCC_CFGR_HPRE)  != RCC_CFGR_HPRE_DIV1) return 0;
+  if ((cfgr & RCC_CFGR_PPRE1) != RCC_CFGR_PPRE1_DIV2) return 0;
+  if ((cfgr & RCC_CFGR_PPRE2) != RCC_CFGR_PPRE2_DIV1) return 0;
+  if ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_ACR_LATENCY_2) return 0;
+  if (__HAL_RCC_GET_SYSCLK_SOURCE() != RCC_CFGR_SWS_PLL) return 0;
+  if (SystemCoreClock != p->sysclk_hz) return 0;
+#endif
+  return board_profile_check_clock(p, &o) == BOARD_CHECK_OK;
+}
+
+int board_startup_watchdog_verify(void) {
+  const board_profile_t *p = board_profile_get();
+#if defined(BOARD_PROFILE_USART_ST_RC)
+  if (IWDG->SR & (IWDG_SR_PVU | IWDG_SR_RVU)) return 0;   /* update not applied */
+  uint32_t pr  = IWDG->PR & 0x7u;
+  uint32_t rlr = IWDG->RLR & 0xFFFu;
+  return board_profile_check_watchdog(p, pr, rlr) == BOARD_CHECK_OK;
+#else
+  (void)p;
+  return 0;   /* FWDGT verification not implemented for this profile */
+#endif
+}
+
+void board_startup_power_hold(void) {
+#ifndef DISABLE_BUTTON
+  HAL_GPIO_WritePin(OFF_PORT, OFF_PIN, GPIO_PIN_SET);
+#endif
+}
+
+extern uint8_t enable;   /* motor enable, defined in bldc.c */
+
+void board_startup_fail(board_diag_reason_t reason) {
+  board_safety_latch(reason);
+  enable = 0;
+
+  /* Force both bridges off, whatever ran before. */
+  TIM1->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  TIM8->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = TIM1->CCR4 = 0;
+  TIM8->CCR1 = TIM8->CCR2 = TIM8->CCR3 = TIM8->CCR4 = 0;
+
+  /* Diagnostics only: no UART command processing, no arming path. */
+  for (;;) {
+    for (uint32_t i = 0; i < (uint32_t)reason; i++) {
+      HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_SET);
+      busy_wait(BUSY_50MS);
+      HAL_GPIO_WritePin(LED_PORT, LED_PIN, GPIO_PIN_RESET);
+      busy_wait(BUSY_50MS);
+    }
+    busy_wait(BUSY_50MS * 10u);
+#if defined(BOARD_PROFILE_USART_ST_RC)
+    IWDG->KR = 0xAAAAu;   /* keep the watchdog alive while staying inhibited */
+#endif
+  }
+}
