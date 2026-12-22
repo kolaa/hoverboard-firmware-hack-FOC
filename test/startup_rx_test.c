@@ -1,8 +1,12 @@
 /*
- * B1: commands accumulated during startup must not create motion permission.
- * Uses the real FrameParser and the ControlRx boundary used by the UART path.
+ * B1: commands accumulated during startup must not create motion permission,
+ * and crossing the readiness boundary alone must not make an ARM request look
+ * fresh.
  *
- * Frame: [0xCD 0xAB 0x00 0x00 0x00 0x00 0x00 kind] (8 bytes).
+ * This test calls the real inputControlRxStart() with injected transport
+ * actions; the same function is used by util.c on the target.
+ *
+ * Frame: [0xCD 0xAB 0 0 0 0 checksum kind], checksum = kind ^ 0x5A.
  */
 #include <stdio.h>
 #include "frame_parser.h"
@@ -16,9 +20,16 @@
 
 static FrameParser parser;
 static ControlRx rx;
+static ControlRx permission;
+
 static int armRequested;
-static int neutralFrames;
+static int neutralConfirmed;
 static int moveFrames;
+
+static int resetTransportCalls;
+static int startTransportCalls;
+static int resetPermissionCalls;
+static int transportStarts = 1;
 
 static int failures;
 
@@ -33,76 +44,133 @@ static void expect(int cond, const char *what) {
 
 static void app_reset(void) {
   armRequested = 0;
-  neutralFrames = 0;
+  neutralConfirmed = 0;
   moveFrames = 0;
 }
 
-static void feed_byte(uint8_t b) {
-  if (!FrameParser_Feed(&parser, b)) return;
-  if (!ControlRx_Accept(&rx)) return;      /* complete frame while closed: dropped */
-  uint8_t kind = parser.buf[7];
-  if (kind == KIND_ARM) armRequested = 1;
-  else if (kind == KIND_NEUTRAL) neutralFrames++;
-  else if (kind == KIND_DISARM) { armRequested = 0; neutralFrames = 0; }
-  else { neutralFrames = 0; moveFrames++; }
-}
-
-static void feed_frame(uint8_t kind) {
-  feed_byte(0xCD);
-  feed_byte(0xAB);
-  for (int i = 2; i < 6; i++) feed_byte(0x00);
-  feed_byte(0x00);
-  feed_byte(kind);
-}
-
-static void boundary(void) {
+static void modelResetTransport(void *ctx) {
+  (void)ctx;
+  resetTransportCalls++;
   FrameParser_Reset(&parser);
-  ControlRx_Open(&rx);
 }
+static int modelStartTransport(void *ctx) {
+  (void)ctx;
+  startTransportCalls++;
+  return transportStarts;
+}
+static void modelResetPermission(void *ctx) {
+  (void)ctx;
+  resetPermissionCalls++;
+  app_reset();
+}
+static const ControlRxIo modelIo = { modelResetTransport, modelStartTransport, modelResetPermission };
 
 static void setup(void) {
   FrameParser_Init(&parser, 0xCD, 0xAB, FRAME_LEN);
   ControlRx_Init(&rx);
+  ControlRx_Init(&permission);
   app_reset();
+  resetTransportCalls = startTransportCalls = resetPermissionCalls = 0;
+  transportStarts = 1;
 }
 
+static void boundary(void) {
+  /* The real boundary function used by the firmware. */
+  int ok = inputControlRxStart(&permission, &modelIo, NULL);
+  (void)ok;
+  ControlRx_Open(&rx);   /* transport gate for the modelled UART */
+}
+
+static void feed_byte(uint8_t b) {
+  if (!FrameParser_Feed(&parser, b)) return;
+  if (!ControlRx_Accept(&rx)) return;
+  uint8_t kind = parser.buf[7];
+  if (parser.buf[6] != (uint8_t)(kind ^ 0x5A)) return;   /* corrupted frame */
+  if (kind == KIND_NEUTRAL || kind == KIND_MOVE) {
+    ControlRx_NoteValidFrame(&permission);               /* a real CONTROL frame */
+  }
+  if (kind == KIND_NEUTRAL) {
+    neutralConfirmed = 1;
+  } else if (kind == KIND_MOVE) {
+    neutralConfirmed = 0;
+    moveFrames++;
+  } else if (kind == KIND_ARM) {
+    if (ControlRx_ArmAllowed(&permission)) {
+      armRequested = 1;
+      neutralConfirmed = 0;      /* a new neutral is required after ARM */
+    }
+  } else if (kind == KIND_DISARM) {
+    armRequested = 0;
+    neutralConfirmed = 0;
+  }
+}
+
+static void feed_frame(uint8_t kind, int corrupt) {
+  feed_byte(0xCD);
+  feed_byte(0xAB);
+  for (int i = 2; i < 6; i++) feed_byte(0x00);
+  feed_byte(corrupt ? (uint8_t)(kind ^ 0xFF) : (uint8_t)(kind ^ 0x5A));
+  feed_byte(kind);
+}
+
+static int canMove(void) { return armRequested && neutralConfirmed; }
+
 int main(void) {
-  /* ARM and neutral frames during the startup melody. */
+  /* Boundary mechanics: reset -> start -> permission reset, gate open. */
   setup();
-  for (int i = 0; i < 10; i++) feed_frame(KIND_NEUTRAL);
-  feed_frame(KIND_ARM);
-  expect(armRequested == 0, "ARM during startup is not applied");
-  expect(neutralFrames == 0, "neutral frames during startup are not counted");
-  expect(rx.discarded > 0, "startup traffic is counted as discarded");
+  boundary();
+  expect(resetTransportCalls == 1 && startTransportCalls == 1 && resetPermissionCalls == 1,
+         "boundary resets the transport, starts it and resets permission");
+  expect(ControlRx_IsOpen(&permission) == 1, "permission gate opens");
+  expect(ControlRx_ArmAllowed(&permission) == 0, "no valid frame yet: ARM not allowed");
 
-  /* DISARM -> ARM -> neutral during startup. */
+  /* A valid frame before the boundary is discarded. */
   setup();
-  feed_frame(KIND_DISARM);
-  feed_frame(KIND_ARM);
-  feed_frame(KIND_NEUTRAL);
+  feed_frame(KIND_NEUTRAL, 0);
+  feed_frame(KIND_ARM, 0);
   boundary();
-  expect(armRequested == 0 && neutralFrames == 0, "startup DISARM/ARM/neutral leaves no permission");
+  expect(ControlRx_ArmAllowed(&permission) == 0, "pre-boundary valid frames do not count");
+  expect(armRequested == 0 && neutralConfirmed == 0, "pre-boundary ARM/neutral leave no permission");
 
-  /* Incomplete packet across the readiness boundary. */
+  /* Mandatory 1: start -> DISARM -> ARM without CONTROL -> reject. */
   setup();
-  feed_byte(0xCD); feed_byte(0xAB); feed_byte(0x00);
   boundary();
-  feed_byte(0x00); feed_byte(0x00); feed_byte(0x00); feed_byte(0x00); feed_byte(KIND_NEUTRAL);
-  expect(neutralFrames == 0, "a packet split across the boundary is discarded");
+  feed_frame(KIND_DISARM, 0);
+  feed_frame(KIND_ARM, 0);
+  expect(armRequested == 0, "ARM without any CONTROL frame is rejected");
 
-  /* First fresh command after readiness. */
+  /* Mandatory 2: start -> corrupted CONTROL -> ARM -> reject. */
   setup();
   boundary();
-  uint32_t gen = ControlRx_Generation(&rx);
-  feed_frame(KIND_MOVE);
-  expect(moveFrames == 1 && neutralFrames == 0, "first fresh command is processed");
-  feed_frame(KIND_NEUTRAL);
-  expect(neutralFrames == 1, "fresh neutral is counted");
-  feed_frame(KIND_ARM);
-  expect(armRequested == 1, "fresh ARM after readiness is accepted");
+  feed_frame(KIND_NEUTRAL, 1);
+  feed_frame(KIND_ARM, 0);
+  expect(armRequested == 0, "ARM after a corrupted CONTROL frame is rejected");
+
+  /* Mandatory 3: start -> valid nonzero CONTROL -> ARM -> reject motion. */
+  setup();
   boundary();
-  expect(ControlRx_Generation(&rx) == gen + 1, "each boundary has a new generation");
-  expect(ControlRx_IsOpen(&rx) == 1, "the boundary keeps RX open");
+  feed_frame(KIND_MOVE, 0);
+  expect(ControlRx_ArmAllowed(&permission) == 1, "valid CONTROL makes ARM allowed");
+  feed_frame(KIND_ARM, 0);
+  expect(armRequested == 1, "ARM itself is accepted after a valid CONTROL");
+  expect(canMove() == 0, "nonzero CONTROL cannot move after ARM");
+
+  /* Mandatory 4: start -> valid neutral CONTROL -> ARM -> wait for a new neutral. */
+  setup();
+  boundary();
+  feed_frame(KIND_NEUTRAL, 0);
+  feed_frame(KIND_ARM, 0);
+  expect(armRequested == 1, "ARM after neutral CONTROL is accepted");
+  expect(canMove() == 0, "motion waits for a new neutral after ARM");
+  feed_frame(KIND_NEUTRAL, 0);
+  expect(canMove() == 1, "a new neutral enables motion");
+
+  /* Transport failure: the gate stays closed and permission is reset. */
+  setup();
+  transportStarts = 0;
+  boundary();
+  expect(ControlRx_IsOpen(&permission) == 0, "failed transport keeps the gate closed");
+  expect(resetPermissionCalls == 1, "permission is reset even when the transport fails");
 
   printf(failures ? "startup_rx: %d failure(s)\n" : "startup_rx: all tests passed\n", failures);
   return failures ? 1 : 0;

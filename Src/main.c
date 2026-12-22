@@ -546,7 +546,7 @@ int main(void) {
   diagLastTick = HAL_GetTick();
   /* Explicit control-RX boundary: commands from the startup phase are
    * discarded and the permission state starts clean. */
-  inputControlRxStart();
+  inputControlRxBegin();
   lastMainLoopTick = HAL_GetTick();
   while(1) {
     iwdgRefresh();                      // reload the watchdog in every pass of the main loop

@@ -156,12 +156,15 @@ void noteValidCommand(void) {
  * Used to confirm a continuous neutral command: any non-neutral frame resets it. */
 volatile uint16_t consecutiveNeutralFrames = 0;
 volatile uint32_t neutralStartTick         = 0;
+/* Global ARM/neutral freshness boundary (see control_rx.c). */
+static ControlRx controlPermission;
 
 void noteControlFrame(int16_t cmd1, int16_t cmd2) {
   /* Can be called from the main loop and from capture ISRs: update atomically */
   uint32_t primask = __get_PRIMASK();
   __disable_irq();
   noteValidCommand();
+  ControlRx_NoteValidFrame(&controlPermission);
   if (ABS(cmd1) < 50 && ABS(cmd2) < 50) {
     if (consecutiveNeutralFrames == 0) neutralStartTick = HAL_GetTick();
     if (consecutiveNeutralFrames < UINT16_MAX) consecutiveNeutralFrames++;
@@ -1403,7 +1406,8 @@ static void handleArmCommand(SerialArmCommand *cmd) {
   req.motorFault    = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 1 : 0;
   req.buttonInhibit = buttonInhibit;
   req.inputValid    = (timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen ||
-                       ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS)) ? 0 : 1;
+                       ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS) ||
+                       !ControlRx_ArmAllowed(&controlPermission)) ? 0 : 1;
   req.neutral       = (ABS(input1[inIdx].cmd) < 50 && ABS(input2[inIdx].cmd) < 50) ? 1 : 0;
 
   ArmDecision dec = ArmSession_Handle(&armSession, &req);
@@ -1602,50 +1606,81 @@ void usart3_rx_recover(void) {
 }
 #endif
 
-/* Start control RX only after the firmware is ready to interpret commands.
- * Everything received before this point is discarded, and all parser and
- * permission state starts from a known state. */
-void inputControlRxStart(void) {
-  #if defined(CONTROL_SERIAL_USART2)
-    usart2_rx_pending = 0;
-    usart2_rx_error   = 0;
-    usart2_ring.readAbs = 0;
-    usart2_dma_wraps  = 0;
-    __HAL_UART_CLEAR_PEFLAG(&huart2);
-    (void)HAL_UART_AbortReceive(&huart2);
-    usart2_parserSetup();
-    FrameParser_Reset(&usart2_parser);
-    FrameParser_Reset(&usart2_armParser);
-    if (HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, rx_buffer_L_len) == HAL_OK) {
-      UART_DisableRxErrors(&huart2);
-      ControlRx_Open(&usart2_ctrlRx);
-    } else {
-      usart2_rx_error = 1;
-    }
-  #endif
-  #if defined(CONTROL_SERIAL_USART3)
-    usart3_rx_pending = 0;
-    usart3_rx_error   = 0;
-    usart3_ring.readAbs = 0;
-    usart3_dma_wraps  = 0;
-    __HAL_UART_CLEAR_PEFLAG(&huart3);
-    (void)HAL_UART_AbortReceive(&huart3);
-    usart3_parserSetup();
-    FrameParser_Reset(&usart3_parser);
-    FrameParser_Reset(&usart3_armParser);
-    if (HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, rx_buffer_R_len) == HAL_OK) {
-      UART_DisableRxErrors(&huart3);
-      ControlRx_Open(&usart3_ctrlRx);
-    } else {
-      usart3_rx_error = 1;
-    }
-  #endif
-  /* No permission from anything seen during startup. */
+/* ---------------------------------------------------------------------------
+ * Readiness boundary. ControlRx owns the gate; the hardware actions are
+ * injected here so the same boundary function runs in the host test.
+ * ------------------------------------------------------------------------- */
+#if defined(CONTROL_SERIAL_USART2)
+static void usart2BoundaryReset(void *ctx) {
+  (void)ctx;
+  usart2_rx_pending = 0;
+  usart2_rx_error   = 0;
+  usart2_ring.readAbs = 0;
+  usart2_dma_wraps  = 0;
+  __HAL_UART_CLEAR_PEFLAG(&huart2);
+  (void)HAL_UART_AbortReceive(&huart2);
+  usart2_parserSetup();
+  FrameParser_Reset(&usart2_parser);
+  FrameParser_Reset(&usart2_armParser);
+}
+static int usart2BoundaryStart(void *ctx) {
+  (void)ctx;
+  if (HAL_UART_Receive_DMA(&huart2, (uint8_t *)rx_buffer_L, rx_buffer_L_len) != HAL_OK) {
+    usart2_rx_error = 1;
+    return 0;
+  }
+  UART_DisableRxErrors(&huart2);
+  return 1;
+}
+static const ControlRxIo usart2BoundaryIo = { usart2BoundaryReset, usart2BoundaryStart, NULL };
+#endif
+
+#if defined(CONTROL_SERIAL_USART3)
+static void usart3BoundaryReset(void *ctx) {
+  (void)ctx;
+  usart3_rx_pending = 0;
+  usart3_rx_error   = 0;
+  usart3_ring.readAbs = 0;
+  usart3_dma_wraps  = 0;
+  __HAL_UART_CLEAR_PEFLAG(&huart3);
+  (void)HAL_UART_AbortReceive(&huart3);
+  usart3_parserSetup();
+  FrameParser_Reset(&usart3_parser);
+  FrameParser_Reset(&usart3_armParser);
+}
+static int usart3BoundaryStart(void *ctx) {
+  (void)ctx;
+  if (HAL_UART_Receive_DMA(&huart3, (uint8_t *)rx_buffer_R, rx_buffer_R_len) != HAL_OK) {
+    usart3_rx_error = 1;
+    return 0;
+  }
+  UART_DisableRxErrors(&huart3);
+  return 1;
+}
+static const ControlRxIo usart3BoundaryIo = { usart3BoundaryReset, usart3BoundaryStart, NULL };
+#endif
+
+static void permissionBoundaryReset(void *ctx) {
+  (void)ctx;
   armRequested = 0;
   controlTimeoutLatched = 0;
   resetNeutralConfirmation();
   neutralStartTick = 0;
-  lastValidCommandTick = HAL_GetTick();
+  /* lastValidCommandTick intentionally not refreshed: no command is fresh
+   * until a real one has been accepted. */
+}
+static int permissionBoundaryStart(void *ctx) { (void)ctx; return 1; }
+static const ControlRxIo permissionBoundaryIo = { NULL, permissionBoundaryStart, permissionBoundaryReset };
+
+/* Start control RX only after the firmware is ready to interpret commands. */
+void inputControlRxBegin(void) {
+  #if defined(CONTROL_SERIAL_USART2)
+    (void)inputControlRxStart(&usart2_ctrlRx, &usart2BoundaryIo, NULL);
+  #endif
+  #if defined(CONTROL_SERIAL_USART3)
+    (void)inputControlRxStart(&usart3_ctrlRx, &usart3BoundaryIo, NULL);
+  #endif
+  (void)inputControlRxStart(&controlPermission, &permissionBoundaryIo, NULL);
 }
 
 /* DMA half/full transfer of the Rx circular buffer: process the data even if
