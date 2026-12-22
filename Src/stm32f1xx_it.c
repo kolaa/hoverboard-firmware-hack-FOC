@@ -70,6 +70,8 @@ static void FaultStopMotors(void);
 void NMI_Handler(void) {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
   FaultStopMotors();
+  /* Terminal: never return to the interrupted MOE write. */
+  while (1) { }
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
 
@@ -80,17 +82,9 @@ void NMI_Handler(void) {
  * The PWM outputs are forced inactive (MOE = 0) so the power stage cannot
  * keep driving the motors while the CPU is halted in the fault loop. */
 static void FaultStopMotors(void) {
-  LEFT_TIM->CCR1  = 0;
-  LEFT_TIM->CCR2  = 0;
-  LEFT_TIM->CCR3  = 0;
-  RIGHT_TIM->CCR1 = 0;
-  RIGHT_TIM->CCR2 = 0;
-  RIGHT_TIM->CCR3 = 0;
-  LEFT_TIM->BDTR  &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
-  RIGHT_TIM->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
-  extern volatile int pwml, pwmr;
-  pwml = 0;
-  pwmr = 0;
+  /* Clears both bridges, zeroes the commands and invalidates the permission
+   * generation, so no interrupted decision can restore MOE. */
+  PowerOutput_FaultTerminal();
   #ifndef DISABLE_BUTTON
   HAL_GPIO_WritePin(OFF_PORT, OFF_PIN, GPIO_PIN_RESET);   // release the power latch
   #endif

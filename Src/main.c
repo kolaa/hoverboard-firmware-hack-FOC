@@ -554,6 +554,13 @@ int main(void) {
   while(1) {
     iwdgRefresh();                      // reload the watchdog in every pass of the main loop
 
+    /* Runtime supply qualification: latch a dip (also detected per-frame in
+     * the FOC interrupt) and drop the bridge permission immediately. */
+    if (!board_startup_power_verify()) {
+      board_safety_latch(BOARD_DIAG_POWER_UNSTABLE);
+      PowerOutput_Revoke();
+    }
+
     // Process USART Rx data in the main loop (the IDLE ISR only flags it)
     #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
     if (usart2_rx_error)   { usart2_rx_recover(); }

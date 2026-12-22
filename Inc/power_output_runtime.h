@@ -21,6 +21,10 @@ void PowerOutput_Inhibit(void);
 /* Early-return guard: clear MOE without touching the permission. */
 void PowerOutput_KeepOff(void);
 
+/* Terminal fault path: clear both bridges, zero commands and invalidate the
+ * permission. Called from NMI/HardFault, which never return. */
+void PowerOutput_FaultTerminal(void);
+
 int PowerOutput_Armed(void);
 uint32_t PowerOutput_Generation(void);
 uint32_t PowerOutput_MaxMoeGapCycles(void);

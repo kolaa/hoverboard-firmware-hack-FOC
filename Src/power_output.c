@@ -46,8 +46,10 @@ int power_output_is_armed(const power_output_t *p) { return p->state == POWER_OU
 
 power_output_state_t power_output_state(const power_output_t *p) { return p->state; }
 
+/* Neutral is a REQUEST precondition, not a running condition: once the enable
+ * is confirmed a non-neutral command must not revoke it. */
 static int hard_ok(const power_output_inputs_t *in) {
-  return in->armValid && in->neutralFresh && in->inputsValid && in->noFault &&
+  return in->armValid && in->inputsValid && in->noFault &&
          in->powerOk && in->adcFresh && in->calibrationDone && in->deadlineOk;
 }
 
@@ -93,6 +95,13 @@ power_output_action_t power_output_step(power_output_t *p, const power_output_in
   }
 
   if (p->state == POWER_OUTPUT_PREPARING) {
+    /* A fresh neutral is required before the first enable. If it disappears
+     * before confirmation, restart the boundary observation. */
+    if (!in->neutralFresh) {
+      p->sawRightUpdate = 0;
+      p->sawLeftUpdate = 0;
+      return POWER_OUTPUT_PREPARE;
+    }
     /* Update flags of the pass that wrote the safe CCRs happened before the
      * write and are not proof of the transfer. */
     if (!p->prepared) {
@@ -106,6 +115,10 @@ power_output_action_t power_output_step(power_output_t *p, const power_output_in
   }
 
   return POWER_OUTPUT_HOLD;
+}
+
+int power_output_moe_readback_ok(int wantOn, int rightMoe, int leftMoe) {
+  return wantOn ? (rightMoe && leftMoe) : (!rightMoe && !leftMoe);
 }
 
 void power_output_mark_armed(power_output_t *p, uint32_t gen) {

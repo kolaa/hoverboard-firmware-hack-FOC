@@ -39,10 +39,10 @@ $tests = @(
      Test = "test/startup_rx_test.c" },
   @{ Name = "power_output";   Src = @("Src/power_output.c");
      Test = "test/power_output_test.c" },
-  @{ Name = "moe_owner_hw";   Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
+  @{ Name = "moe_owner_hw";   Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/board_startup.c", "Src/board_profile.c", "test/hal_model/hal_model.c");
      Test = "test/moe_owner_hw_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC") },
-  @{ Name = "moe_owner_diag"; Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "test/hal_model/hal_model.c");
+  @{ Name = "moe_owner_diag"; Src = @("Src/power_output_runtime.c", "Src/power_output.c", "Src/board_safety.c", "Src/board_startup.c", "Src/board_profile.c", "test/hal_model/hal_model.c");
      Test = "test/moe_owner_hw_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DBOARD_DIAGNOSTIC_IMAGE=1") },
   @{ Name = "power_stage";    Src = @("Src/board_startup.c", "Src/board_profile.c", "Src/board_safety.c", "Src/power_stage.c", "test/hal_model/hal_model.c");

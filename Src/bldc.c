@@ -144,7 +144,7 @@ void DMA1_Channel1_IRQHandler(void) {
     offsetrrC = (adc_buffer.rrC + offsetrrC) / 2;
     offsetdcl = (adc_buffer.dcl + offsetdcl) / 2;
     offsetdcr = (adc_buffer.dcr + offsetdcr) / 2;
-    PowerOutput_KeepOff();       /* calibration never enables the bridges */
+    PowerOutput_Inhibit();       /* calibration revokes and never enables */
     FOC_TIMING_END();
     return;
   }
@@ -336,10 +336,11 @@ void DMA1_Channel1_IRQHandler(void) {
   poi.inputsValid     = !(timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen ||
                           ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS));
   poi.noFault         = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 0 : 1;
-  poi.powerOk         = (uint8_t)board_startup_power_is_ok();
+  /* Real PVD readback every frame: a decaying supply inhibits in this ISR. */
+  poi.powerOk         = (uint8_t)board_startup_power_verify();
   poi.adcFresh        = timeoutFlgADC ? 0 : 1;
-  poi.calibrationDone = 1;   /* the calibration early return is above */
-  poi.deadlineOk      = 1;   /* the overrun early return is above */
+  poi.calibrationDone = (offsetcount >= 2000) ? 1 : 0;
+  poi.deadlineOk      = ((DWT->CYCCNT - focT0) <= focBudgetCycles) ? 1 : 0;
   poi.leftCurrent     = (uint16_t)ABS(curL_DC);
   poi.rightCurrent    = (uint16_t)ABS(curR_DC);
   poi.currentLimit    = (uint16_t)curDC_max;

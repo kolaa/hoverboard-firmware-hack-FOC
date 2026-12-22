@@ -7,6 +7,7 @@
 #include <string.h>
 #include "stm32f1xx_hal.h"
 #include "board_safety.h"
+#include "board_startup.h"
 #include "power_output.h"
 #include "power_output_runtime.h"
 
@@ -113,6 +114,34 @@ int main(void) {
   PowerOutput_FocStep(&in);
   expect(moe_both(), "M05: second good frame restores MOE");
   expect(PowerOutput_Armed(), "M05: still the same ARM");
+
+  /* M06 power wiring: a real PVD readback feeds the owner. */
+  host_pwr.CR = PWR_CR_PVDE | PWR_PVDLEVEL_7;
+  host_pwr.CSR = 0;
+  expect(board_startup_power_verify() == 1, "M06: supply above the PVD threshold");
+  host_pwr.CSR = PWR_FLAG_PVDO;
+  expect(board_startup_power_verify() == 0, "M06: supply dip detected at runtime");
+  in.powerOk = (uint8_t)board_startup_power_is_ok();
+  PowerOutput_FocStep(&in);
+  expect(moe_none(), "M06: power dip clears both MOE bits");
+  expect(!PowerOutput_Armed(), "M06: power dip revokes the ARM");
+  host_pwr.CSR = 0;
+  expect(board_startup_power_verify() == 1, "M06: supply recovered");
+  in.powerOk = (uint8_t)board_startup_power_is_ok();
+  expect(in.powerOk == 1, "M06: power latch follows the readback");
+
+  /* NMI/fault terminal path invalidates the permission and leaves no ARM. */
+  PowerOutput_Request();
+  both_updates();
+  PowerOutput_FocStep(&in);
+  both_updates();
+  PowerOutput_FocStep(&in);
+  expect(PowerOutput_Armed(), "terminal: armed before the fault");
+  uint32_t faultGen = PowerOutput_Generation();
+  PowerOutput_FaultTerminal();
+  expect(moe_none(), "terminal fault clears both MOE bits");
+  expect(!PowerOutput_Armed(), "terminal fault leaves no ARM");
+  expect(PowerOutput_Generation() != faultGen, "terminal fault invalidates the generation");
 
   /* M04: revoke invalidates the pending decision. */
   PowerOutput_Revoke();

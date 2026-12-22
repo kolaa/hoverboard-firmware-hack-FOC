@@ -85,6 +85,22 @@ void PowerOutput_KeepOff(void) {
   primask_restore(primask);
 }
 
+/* Terminal fault path (NMI/HardFault). It never returns to the interrupted
+ * write and does not rely on PRIMASK or on a consistent state machine. */
+void PowerOutput_FaultTerminal(void) {
+  RIGHT_TIM->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  LEFT_TIM->BDTR  &= ~TIM_BDTR_MOE;
+  LEFT_TIM->BDTR  &= ~TIM_BDTR_AOE;
+  RIGHT_TIM->CCR1 = RIGHT_TIM->CCR2 = RIGHT_TIM->CCR3 = RIGHT_TIM->CCR4 = 0;
+  LEFT_TIM->CCR1  = LEFT_TIM->CCR2  = LEFT_TIM->CCR3  = LEFT_TIM->CCR4  = 0;
+  pwml = 0;
+  pwmr = 0;
+  g.generation++;          /* invalidate every outstanding decision */
+  g.state = POWER_OUTPUT_IDLE;
+  g.chopping = 0;
+  g.prepared = 0;
+}
+
 int PowerOutput_Armed(void) { return power_output_is_armed(&g); }
 uint32_t PowerOutput_Generation(void) { return g.generation; }
 uint32_t PowerOutput_MaxMoeGapCycles(void) { return maxMoeGapCycles; }
@@ -152,7 +168,13 @@ void PowerOutput_FocStep(const power_output_inputs_t *in) {
         uint32_t primask = primask_save();
         if (power_output_generation_is_current(&g, gen) &&
             !board_safety_outputs_inhibited()) {
-          moe_write_both(1);
+          int ok = moe_write_both(1);
+          if (!ok || !power_output_moe_readback_ok(1,
+                  (RIGHT_TIM->BDTR & TIM_BDTR_MOE) != 0,
+                  (LEFT_TIM->BDTR & TIM_BDTR_MOE) != 0)) {
+            moe_write_both(0);
+            power_output_revoke(&g);
+          }
         }
         primask_restore(primask);
       }

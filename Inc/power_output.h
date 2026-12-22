@@ -73,6 +73,9 @@ power_output_state_t power_output_state(const power_output_t *p);
 power_output_action_t power_output_step(power_output_t *p, const power_output_inputs_t *in,
                                         uint32_t gen, uint8_t rightUpdate, uint8_t leftUpdate);
 
+/* Readback decision after the two MOE writes. */
+int power_output_moe_readback_ok(int wantOn, int rightMoe, int leftMoe);
+
 /* Called only after the two MOE writes were verified inside the critical
  * section. A stale generation is ignored. */
 void power_output_mark_armed(power_output_t *p, uint32_t gen);

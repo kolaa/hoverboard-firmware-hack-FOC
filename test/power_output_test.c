@@ -114,9 +114,39 @@ int main(void) {
   expect(power_output_step(&p, &in, p.generation, 1, 1) == POWER_OUTPUT_INHIBIT,
          "M05: no exit from chopping after DISARM");
 
-  /* M06: every safety input revokes independently. */
-  const char *names[] = { "arm", "neutral", "inputs", "fault", "power", "adc", "calibration", "deadline" };
-  for (int i = 0; i < 8; i++) {
+  /* Critical regression: a non-neutral command after ARMED must not revoke.
+   * Neutral is only a request precondition. */
+  power_output_init(&p);
+  in = valid_inputs();
+  gen = power_output_request(&p);
+  (void)power_output_step(&p, &in, gen, 1, 1);
+  (void)power_output_step(&p, &in, gen, 1, 1);
+  power_output_mark_armed(&p, gen);
+  uint32_t armedGen = p.generation;
+  in.neutralFresh = 0;                 /* motion commanded: neutral drops */
+  expect(power_output_step(&p, &in, gen, 1, 1) == POWER_OUTPUT_HOLD,
+         "neutral loss after ARMED does not revoke");
+  expect(power_output_is_armed(&p) && p.generation == armedGen, "still the same ARM");
+
+  /* Neutral missing before confirmation: never arms, but is not a hard fault. */
+  power_output_init(&p);
+  in = valid_inputs();
+  gen = power_output_request(&p);
+  in.neutralFresh = 0;
+  expect(power_output_step(&p, &in, gen, 1, 1) == POWER_OUTPUT_PREPARE, "no neutral: preparing only");
+  expect(power_output_step(&p, &in, gen, 1, 1) == POWER_OUTPUT_PREPARE, "no neutral: no confirm");
+  power_output_mark_armed(&p, gen);
+  expect(!power_output_is_armed(&p), "no neutral: never armed");
+
+  /* MOE readback decision. */
+  expect(power_output_moe_readback_ok(1, 1, 1), "readback on: both set");
+  expect(!power_output_moe_readback_ok(1, 1, 0), "readback on: one missing rejected");
+  expect(power_output_moe_readback_ok(0, 0, 0), "readback off: both clear");
+  expect(!power_output_moe_readback_ok(0, 0, 1), "readback off: one set rejected");
+
+  /* M06: every other safety input revokes independently. */
+  const char *names[] = { "arm", "inputs", "fault", "power", "adc", "calibration", "deadline" };
+  for (int i = 0; i < 7; i++) {
     power_output_init(&p);
     in = valid_inputs();
     gen = power_output_request(&p);
@@ -126,13 +156,12 @@ int main(void) {
     in = valid_inputs();
     switch (i) {
       case 0: in.armValid = 0; break;
-      case 1: in.neutralFresh = 0; break;
-      case 2: in.inputsValid = 0; break;
-      case 3: in.noFault = 0; break;
-      case 4: in.powerOk = 0; break;
-      case 5: in.adcFresh = 0; break;
-      case 6: in.calibrationDone = 0; break;
-      case 7: in.deadlineOk = 0; break;
+      case 1: in.inputsValid = 0; break;
+      case 2: in.noFault = 0; break;
+      case 3: in.powerOk = 0; break;
+      case 4: in.adcFresh = 0; break;
+      case 5: in.calibrationDone = 0; break;
+      case 6: in.deadlineOk = 0; break;
     }
     char msg[96];
     snprintf(msg, sizeof(msg), "M06: %s failure inhibits and revokes", names[i]);
