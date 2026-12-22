@@ -24,6 +24,12 @@ typedef struct {
 /* Independent header check, not calling the implementation. */
 oracle_header_t oracle_read_header(const uint8_t slot[BOOT_SLOT_SIZE], const boot_binding_t *binding);
 
+/* True when the two pages hold a complete, reachable bank of the given
+ * generation: matching V/V header, all 63 slots used, at least one V/V pair,
+ * no hole and no impossible mirror combination. */
+bool oracle_bank_is_full_valid(const uint8_t *page0, const uint8_t *page1, const boot_binding_t *binding,
+                               uint32_t generation, uint32_t previous_limit);
+
 void oracle_encode(uint8_t out[BOOT_SLOT_SIZE], const boot_binding_t *binding, boot_magic_t magic,
                    uint32_t generation, uint32_t counter, uint16_t slot_number, uint16_t commit);
 

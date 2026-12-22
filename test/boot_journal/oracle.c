@@ -117,3 +117,138 @@ oracle_header_t oracle_read_header(const uint8_t slot[BOOT_SLOT_SIZE], const boo
   h.previous_limit = counter;
   return h;
 }
+
+static bool oracle_all_ff(const uint8_t *data, int length) {
+  for (int i = 0; i < length; i++) {
+    if (data[i] != 0xFF) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool oracle_body_full(const uint8_t slot[BOOT_SLOT_SIZE], const uint8_t expected[BOOT_SLOT_SIZE]) {
+  for (int h = 0; h < 15; h++) {
+    if (oracle_get16(slot + 2 * h) != oracle_get16(expected + 2 * h)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool oracle_is_prefix(const uint8_t obs[BOOT_SLOT_SIZE], const uint8_t expected[BOOT_SLOT_SIZE]) {
+  bool open = true;
+  bool written = false;
+  for (int h = 0; h < 15; h++) {
+    uint16_t o = oracle_get16(obs + 2 * h);
+    uint16_t e = oracle_get16(expected + 2 * h);
+    if (!open) {
+      if (o != 0xFFFF) {
+        return false;
+      }
+      continue;
+    }
+    if (o == e) {
+      if (o != 0xFFFF) {
+        written = true;
+      }
+      continue;
+    }
+    if (o == 0xFFFF) {
+      if (e == 0xFFFF) {
+        continue;
+      }
+      open = false;
+      continue;
+    }
+    if ((o & e) != e) {
+      return false;
+    }
+    written = true;
+    open = false;
+  }
+  bool body_full = oracle_body_full(obs, expected);
+  uint16_t commit = oracle_get16(obs + 30);
+  if (body_full) {
+    if (commit == 0xFFFF) {
+      return written;
+    }
+    if (commit == 0xA55A) {
+      return false;
+    }
+    return (commit & 0xA55A) == 0xA55A;
+  }
+  return commit == 0xFFFF && written;
+}
+
+typedef enum { OCOPY_E = 0, OCOPY_P, OCOPY_V, OCOPY_X } o_copy_t;
+
+static o_copy_t oracle_copy_state(const uint8_t slot[BOOT_SLOT_SIZE], const uint8_t expected[BOOT_SLOT_SIZE]) {
+  if (oracle_all_ff(slot, BOOT_SLOT_SIZE)) {
+    return OCOPY_E;
+  }
+  if (memcmp(slot, expected, BOOT_SLOT_SIZE) == 0) {
+    return OCOPY_V;
+  }
+  if (oracle_is_prefix(slot, expected)) {
+    return OCOPY_P;
+  }
+  return OCOPY_X;
+}
+
+bool oracle_bank_is_full_valid(const uint8_t *page0, const uint8_t *page1, const boot_binding_t *binding,
+                               uint32_t generation, uint32_t previous_limit) {
+  oracle_header_t h0 = oracle_read_header(page0, binding);
+  oracle_header_t h1 = oracle_read_header(page1, binding);
+  if (h0.state != ORACLE_HEADER_V || h1.state != ORACLE_HEADER_V) {
+    return false;
+  }
+  if (h0.generation != generation || h1.generation != generation) {
+    return false;
+  }
+  if (h0.previous_limit != previous_limit || h1.previous_limit != previous_limit) {
+    return false;
+  }
+  int pairs = 0;
+  for (int slot = 1; slot <= BOOT_ENTRY_SLOTS; slot++) {
+    uint64_t counter = (uint64_t)previous_limit + (uint64_t)slot;
+    if (counter > 0xFFFFFFFEull) {
+      return false;
+    }
+    uint8_t expected[BOOT_SLOT_SIZE];
+    oracle_encode(expected, binding, BOOT_MAGIC_ENTRY, generation, (uint32_t)counter, (uint16_t)slot, 0xA55A);
+    const uint8_t *a = page0 + slot * BOOT_SLOT_SIZE;
+    const uint8_t *b = page1 + slot * BOOT_SLOT_SIZE;
+    o_copy_t ca = oracle_copy_state(a, expected);
+    o_copy_t cb = oracle_copy_state(b, expected);
+    bool reachable;
+    if (ca == OCOPY_E && cb == OCOPY_E) {
+      return false; /* bank not full */
+    } else if (ca == OCOPY_V && cb == OCOPY_V) {
+      reachable = true;
+      pairs++;
+    } else if (ca == OCOPY_P && cb == OCOPY_E) {
+      reachable = oracle_get16(a + 30) == 0xFFFF;
+    } else if (ca == OCOPY_P && cb == OCOPY_P) {
+      if (!oracle_body_full(a, expected)) {
+        reachable = false;
+      } else {
+        uint16_t cma = oracle_get16(a + 30);
+        uint16_t cmb = oracle_get16(b + 30);
+        if (cma == 0xFFFF) {
+          reachable = cmb == 0xFFFF;
+        } else {
+          reachable = oracle_body_full(b, expected) && memcmp(a, b, 30) == 0 && cmb == 0xFFFF;
+        }
+      }
+    } else if (ca == OCOPY_V && cb == OCOPY_P) {
+      reachable = memcmp(a, b, 30) == 0;
+    } else {
+      reachable = false;
+    }
+    if (!reachable) {
+      return false;
+    }
+  }
+  return pairs >= 1;
+}

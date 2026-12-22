@@ -1,9 +1,12 @@
 #ifndef BOOT_JOURNAL_TEST_UTIL_H
 #define BOOT_JOURNAL_TEST_UTIL_H
 
+#include <stdbool.h>
 #include <stdio.h>
 
 extern int test_failures;
+/* Set by the runner profile: false for Quick, true for the exhaustive Campaign. */
+extern bool g_exhaustive;
 
 #define CHECK(cond)                                                          \
   do {                                                                       \
