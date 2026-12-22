@@ -387,9 +387,8 @@ int configLoad(void) {
       #endif
       return 0;
     }
-    if (config_store_status() == CONFIG_STORE_STATUS_LEGACY_CANDIDATE) {
-      config_usart_snapshot_t snap;
-      if (!config_store_get_usart_snapshot(&snap)) return 0;
+    config_usart_snapshot_t snap;
+    if (config_store_get_usart_snapshot(&snap)) {
       #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
         printf("Using the configuration from EEprom\r\n");
       #endif
@@ -444,9 +443,8 @@ int configLoad(void) {
       #endif
       return 0;
     }
-    if (config_store_status() == CONFIG_STORE_STATUS_LEGACY_CANDIDATE) {
-      uint16_t distance_mm = 0;
-      if (!config_store_get_transpotter_distance(&distance_mm)) return 0;
+    uint16_t distance_mm = 0;
+    if (config_store_get_transpotter_distance(&distance_mm)) {
       setDistance = (uint16_t)(distance_mm / 10u);   // distance_mm is stored in mm, setDistance in cm
     } else {
       setDistance = 100;           // no stored calibration: default parameter only

@@ -101,6 +101,10 @@ function Get-ConfigViolations([string]$root) {
   else {
     if ($util -notmatch 'config_store_load\s*\(') { Add "configLoad no longer uses config_store_load" }
     if ($util -notmatch 'config_store_get_usart_snapshot\s*\(') { Add "configLoad no longer publishes the validated USART snapshot" }
+    if ($util -notmatch 'config_store_get_transpotter_distance\s*\(') { Add "configLoad no longer publishes the validated Transpotter distance" }
+    if ($util -match 'CONFIG_STORE_STATUS_LEGACY_CANDIDATE') {
+      Add "configLoad still gates snapshot application on the legacy status"
+    }
     if ($util -notmatch 'void\s+saveConfig\s*\([^)]*\)\s*\{[\s\S]*?config_store_save_legacy\s*\(') {
       Add "saveConfig no longer calls the explicit save rejection"
     }
@@ -305,6 +309,13 @@ if ($mainBroken -eq $mainOrig) { throw "main diagnostic loop injection anchor no
 [IO.File]::WriteAllText($mainPath, $mainBroken)
 Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "removing the CONFIG_INVALID diagnostic loop is rejected"
 [IO.File]::WriteAllText($mainPath, $mainOrig)
+
+$utilStatusBroken = $utilOrig.Replace("if (config_store_get_usart_snapshot(&snap))",
+    "if (config_store_status() == CONFIG_STORE_STATUS_LEGACY_CANDIDATE)")
+if ($utilStatusBroken -eq $utilOrig) { throw "util snapshot status injection anchor not found" }
+[IO.File]::WriteAllText($utilPath, $utilStatusBroken)
+Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "gating new-format snapshot application on legacy status is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
 
 Remove-Item $tmp -Recurse -Force
 

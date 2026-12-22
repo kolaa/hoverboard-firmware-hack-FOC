@@ -46,7 +46,7 @@ Write-Host "ok:   baseline config snapshot test passes"
 $mutations = @(
   @{ Name = "equal/gap generations accepted"; From = 'if (diff != 1u) {'; To = 'if (0 && diff != 1u) {' },
   @{ Name = "early commit without body verification"; From = 'if (memcmp(work_pages[target_page], image_buf, commit_offset) != 0) return CONFIG_SAVE_IO_ERROR;'; To = 'if (0 && memcmp(work_pages[target_page], image_buf, commit_offset) != 0) return CONFIG_SAVE_IO_ERROR;' },
-  @{ Name = "source page erased instead of target"; From = 'if (io->erase_page(io->ctx, target_page) != CONFIG_IO_OK) {'; To = 'if (io->erase_page(io->ctx, source_page) != CONFIG_IO_OK) {' }
+  @{ Name = "source page erased instead of target"; From = 'report->erase_count++;'; To = 'report->erase_count++; (void)io->erase_page(io->ctx, source_page);' }
 )
 
 $failed = 0

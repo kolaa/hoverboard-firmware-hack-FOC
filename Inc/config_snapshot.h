@@ -236,6 +236,14 @@ typedef struct {
   uint8_t target_valid;
 } config_migration_report_t;
 
+typedef struct {
+  config_save_result_t result;
+  uint8_t active_page;
+  uint8_t discarded_page;
+  uint32_t active_hash;
+  uint8_t active_preserved;
+} config_discard_report_t;
+
 /* Explicit atomic save of a changed configuration snapshot. */
 config_save_result_t config_snapshot_save(const config_flash_backend_t *io,
                                           const config_snapshot_rules_t *rules,
@@ -256,6 +264,7 @@ config_save_result_t config_snapshot_migrate_legacy(const config_flash_backend_t
  * the legacy source page, verify target remains valid. */
 config_save_result_t config_snapshot_migration_complete(const config_flash_backend_t *io,
                                                         const config_snapshot_rules_t *rules,
+                                                        const config_save_permissions_t *perm,
                                                         uint8_t source_page, uint8_t target_page,
                                                         uint32_t expected_source_hash,
                                                         config_migration_report_t *report);
@@ -264,8 +273,17 @@ config_save_result_t config_snapshot_migration_complete(const config_flash_backe
  * new target page, verify source is unchanged. */
 config_save_result_t config_snapshot_migration_rollback(const config_flash_backend_t *io,
                                                         const config_snapshot_rules_t *rules,
+                                                        const config_save_permissions_t *perm,
                                                         uint8_t source_page, uint8_t target_page,
                                                         uint32_t expected_source_hash,
                                                         config_migration_report_t *report);
+
+/* Service-only recovery: with exactly one valid new-format page, erase the
+ * other page if it is an uncommitted or partially erased leftover. The valid
+ * active page is verified before and after the erase. */
+config_save_result_t config_snapshot_service_discard_inactive(const config_flash_backend_t *io,
+                                                              const config_snapshot_rules_t *rules,
+                                                              const config_save_permissions_t *perm,
+                                                              config_discard_report_t *report);
 
 #endif /* CONFIG_SNAPSHOT_H */

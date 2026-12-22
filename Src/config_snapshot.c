@@ -378,10 +378,16 @@ static config_io_result_t read_page(const config_flash_backend_t *io, uint8_t pa
   return io->read(io->ctx, page, 0u, buf, CONFIG_SNAPSHOT_PAGE_BYTES);
 }
 
-static int io_ready(const config_flash_backend_t *io, uint32_t deadline_ms) {
+static int backend_contract_ok(const config_flash_backend_t *io) {
   if (!io) return 0;
-  if (!io->power_ok || !io->power_ok(io->ctx)) return 0;
-  if (deadline_ms != 0u && io->now_ms && io->now_ms(io->ctx) > deadline_ms) return 0;
+  return io->read && io->program16 && io->erase_page && io->unlock &&
+         io->lock && io->power_ok && io->now_ms;
+}
+
+static int io_ready(const config_flash_backend_t *io, uint32_t deadline_ms) {
+  if (!io || !io->power_ok || !io->now_ms) return 0;
+  if (!io->power_ok(io->ctx)) return 0;
+  if (deadline_ms != 0u && (int32_t)(io->now_ms(io->ctx) - deadline_ms) > 0) return 0;
   return 1;
 }
 
@@ -471,7 +477,7 @@ config_save_result_t config_snapshot_save(const config_flash_backend_t *io,
   if (report) { report->target_page = 0xFFu; report->source_page = 0xFFu; }
   if (!io || !rules || !logical || !perm || !report) return CONFIG_SAVE_REFUSED;
   if (!permissions_ok(perm) || !perm->power_stable) return CONFIG_SAVE_REFUSED;
-  if (!io->read || !io->program16 || !io->erase_page || !io->unlock) return CONFIG_SAVE_REFUSED;
+  if (!backend_contract_ok(io)) return CONFIG_SAVE_REFUSED;
 
   config_snapshot_page_t pages[2];
   for (uint8_t p = 0u; p < 2u; p++) {
@@ -582,6 +588,13 @@ static config_save_result_t write_migration_snapshot(const config_flash_backend_
   return result;
 }
 
+static int new_format_like(const uint8_t *page, const config_snapshot_page_t *p) {
+  if (p->state == CONFIG_SNAP_PAGE_VALID || p->state == CONFIG_SNAP_PAGE_INCOMPLETE) return 1;
+  if (p->state == CONFIG_SNAP_PAGE_CORRUPT && p->error != CONFIG_SNAP_ERR_MAGIC) return 1;
+  uint16_t header = (uint16_t)(page[0] | ((uint16_t)page[1] << 8));
+  return header == (uint16_t)CONFIG_SNAPSHOT_MAGIC;
+}
+
 config_save_result_t config_snapshot_migrate_legacy(const config_flash_backend_t *io,
                                                     const config_snapshot_rules_t *rules,
                                                     const config_logical_t *logical,
@@ -591,20 +604,20 @@ config_save_result_t config_snapshot_migrate_legacy(const config_flash_backend_t
   if (report) memset(report, 0, sizeof(*report));
   if (report) { report->source_page = source_page; report->target_page = target_page; }
   if (!io || !rules || !logical || !perm || !report) return CONFIG_SAVE_REFUSED;
-  if (!permissions_ok(perm) || source_page > 1u || target_page > 1u ||
+  if (!permissions_ok(perm) || !perm->service_mode || source_page > 1u || target_page > 1u ||
       source_page == target_page) return CONFIG_SAVE_REFUSED;
-  if (!io->read || !io->program16 || !io->erase_page || !io->unlock) return CONFIG_SAVE_REFUSED;
+  if (!backend_contract_ok(io)) return CONFIG_SAVE_REFUSED;
 
-  uint8_t source_buf[CONFIG_SNAPSHOT_PAGE_BYTES];
-  if (read_page(io, source_page, source_buf) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
+  if (read_page(io, source_page, work_pages[source_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
   if (read_page(io, target_page, work_pages[target_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
-  report->source_hash = config_snapshot_crc32(source_buf, CONFIG_SNAPSHOT_PAGE_BYTES);
+  report->source_hash = config_snapshot_crc32(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES);
   report->target_hash = config_snapshot_crc32(work_pages[target_page], CONFIG_SNAPSHOT_PAGE_BYTES);
-  if (all_ff(source_buf, CONFIG_SNAPSHOT_PAGE_BYTES)) return CONFIG_SAVE_REFUSED;
+  if (all_ff(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES)) return CONFIG_SAVE_REFUSED;
   if (!all_ff(work_pages[target_page], CONFIG_SNAPSHOT_PAGE_BYTES)) return CONFIG_SAVE_REFUSED;
   config_snapshot_page_t src_new;
-  config_snapshot_inspect_page(source_buf, rules, &src_new);
-  if (src_new.state == CONFIG_SNAP_PAGE_VALID) return CONFIG_SAVE_REFUSED;
+  config_snapshot_inspect_page(work_pages[source_page], rules, &src_new);
+  /* The source must be legacy, not a new-format page (even a damaged one). */
+  if (new_format_like(work_pages[source_page], &src_new)) return CONFIG_SAVE_REFUSED;
 
   config_logical_t newlogical = *logical;
   newlogical.generation = 1u;
@@ -621,9 +634,8 @@ config_save_result_t config_snapshot_migrate_legacy(const config_flash_backend_t
     report->target_valid = (dst_new.state == CONFIG_SNAP_PAGE_VALID) ? 1u : 0u;
     report->target_hash = config_snapshot_crc32(work_pages[target_page], CONFIG_SNAPSHOT_PAGE_BYTES);
   }
-  uint8_t source_after[CONFIG_SNAPSHOT_PAGE_BYTES];
-  if (read_page(io, source_page, source_after) != CONFIG_IO_OK ||
-      config_snapshot_crc32(source_after, CONFIG_SNAPSHOT_PAGE_BYTES) != report->source_hash) {
+  if (read_page(io, source_page, work_pages[source_page]) != CONFIG_IO_OK ||
+      config_snapshot_crc32(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES) != report->source_hash) {
     report->source_preserved = 0u;
     report->result = CONFIG_SAVE_UNCERTAIN;
     return CONFIG_SAVE_UNCERTAIN;
@@ -633,19 +645,20 @@ config_save_result_t config_snapshot_migrate_legacy(const config_flash_backend_t
 
 config_save_result_t config_snapshot_migration_complete(const config_flash_backend_t *io,
                                                         const config_snapshot_rules_t *rules,
+                                                        const config_save_permissions_t *perm,
                                                         uint8_t source_page, uint8_t target_page,
                                                         uint32_t expected_source_hash,
                                                         config_migration_report_t *report) {
   if (report) memset(report, 0, sizeof(*report));
   if (report) { report->source_page = source_page; report->target_page = target_page; }
-  if (!io || !rules || !report || source_page > 1u || target_page > 1u ||
+  if (!io || !rules || !perm || !report || source_page > 1u || target_page > 1u ||
       source_page == target_page) return CONFIG_SAVE_REFUSED;
-  if (!io->read || !io->erase_page || !io->unlock) return CONFIG_SAVE_REFUSED;
+  if (!permissions_ok(perm) || !perm->service_mode) return CONFIG_SAVE_REFUSED;
+  if (!backend_contract_ok(io)) return CONFIG_SAVE_REFUSED;
 
-  uint8_t source_buf[CONFIG_SNAPSHOT_PAGE_BYTES];
-  if (read_page(io, source_page, source_buf) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
+  if (read_page(io, source_page, work_pages[source_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
   if (read_page(io, target_page, work_pages[target_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
-  uint32_t source_hash = config_snapshot_crc32(source_buf, CONFIG_SNAPSHOT_PAGE_BYTES);
+  uint32_t source_hash = config_snapshot_crc32(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES);
   uint32_t target_hash = config_snapshot_crc32(work_pages[target_page], CONFIG_SNAPSHOT_PAGE_BYTES);
   report->source_hash = source_hash;
   report->target_hash = target_hash;
@@ -656,18 +669,18 @@ config_save_result_t config_snapshot_migration_complete(const config_flash_backe
   if (target.state != CONFIG_SNAP_PAGE_VALID) return CONFIG_SAVE_REFUSED;
   report->target_valid = 1u;
   report->generation = target.generation;
-  if (!io->power_ok || !io->power_ok(io->ctx)) return CONFIG_SAVE_IO_ERROR;
+  if (!io_ready(io, 0u)) return CONFIG_SAVE_IO_ERROR;
   if (io->unlock(io->ctx) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
   config_save_result_t result = CONFIG_SAVE_OK;
   if (io->erase_page(io->ctx, source_page) != CONFIG_IO_OK) {
     result = CONFIG_SAVE_IO_ERROR;
-    goto done;
+    goto refresh;
   }
-  if (read_page(io, source_page, source_buf) != CONFIG_IO_OK ||
-      !all_ff(source_buf, CONFIG_SNAPSHOT_PAGE_BYTES)) {
+  if (read_page(io, source_page, work_pages[source_page]) != CONFIG_IO_OK ||
+      !all_ff(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES)) {
     result = CONFIG_SAVE_UNCERTAIN;
     report->source_preserved = 0u;
-    goto done;
+    goto refresh;
   }
   report->source_preserved = 0u;
   if (read_page(io, target_page, work_pages[target_page]) != CONFIG_IO_OK) {
@@ -681,27 +694,49 @@ config_save_result_t config_snapshot_migration_complete(const config_flash_backe
     result = CONFIG_SAVE_UNCERTAIN;
     report->target_valid = 0u;
   }
+  goto done;
+refresh:
+  /* Re-read both pages so the report reflects partial erases truthfully. */
+  if (read_page(io, source_page, work_pages[source_page]) == CONFIG_IO_OK) {
+    report->source_hash = config_snapshot_crc32(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES);
+    report->source_preserved = (report->source_hash == expected_source_hash) ? 1u : 0u;
+    if (!report->source_preserved) result = CONFIG_SAVE_UNCERTAIN;
+  } else {
+    report->source_preserved = 0u;
+    result = CONFIG_SAVE_UNCERTAIN;
+  }
+  if (read_page(io, target_page, work_pages[target_page]) == CONFIG_IO_OK) {
+    config_snapshot_page_t after;
+    config_snapshot_inspect_page(work_pages[target_page], rules, &after);
+    report->target_hash = config_snapshot_crc32(work_pages[target_page], CONFIG_SNAPSHOT_PAGE_BYTES);
+    report->target_valid = (after.state == CONFIG_SNAP_PAGE_VALID &&
+                            report->target_hash == target_hash) ? 1u : 0u;
+  } else {
+    report->target_valid = 0u;
+    result = CONFIG_SAVE_UNCERTAIN;
+  }
 done:
-  if (io->lock) io->lock(io->ctx);
+  io->lock(io->ctx);
   report->result = result;
   return result;
 }
 
 config_save_result_t config_snapshot_migration_rollback(const config_flash_backend_t *io,
                                                         const config_snapshot_rules_t *rules,
+                                                        const config_save_permissions_t *perm,
                                                         uint8_t source_page, uint8_t target_page,
                                                         uint32_t expected_source_hash,
                                                         config_migration_report_t *report) {
   if (report) memset(report, 0, sizeof(*report));
   if (report) { report->source_page = source_page; report->target_page = target_page; }
-  if (!io || !rules || !report || source_page > 1u || target_page > 1u ||
+  if (!io || !rules || !perm || !report || source_page > 1u || target_page > 1u ||
       source_page == target_page) return CONFIG_SAVE_REFUSED;
-  if (!io->read || !io->erase_page || !io->unlock) return CONFIG_SAVE_REFUSED;
+  if (!permissions_ok(perm) || !perm->service_mode) return CONFIG_SAVE_REFUSED;
+  if (!backend_contract_ok(io)) return CONFIG_SAVE_REFUSED;
 
-  uint8_t source_buf[CONFIG_SNAPSHOT_PAGE_BYTES];
-  if (read_page(io, source_page, source_buf) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
+  if (read_page(io, source_page, work_pages[source_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
   if (read_page(io, target_page, work_pages[target_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
-  uint32_t source_hash = config_snapshot_crc32(source_buf, CONFIG_SNAPSHOT_PAGE_BYTES);
+  uint32_t source_hash = config_snapshot_crc32(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES);
   report->source_hash = source_hash;
   report->target_hash = config_snapshot_crc32(work_pages[target_page], CONFIG_SNAPSHOT_PAGE_BYTES);
   report->source_preserved = 1u;
@@ -711,27 +746,118 @@ config_save_result_t config_snapshot_migration_rollback(const config_flash_backe
   if (target.state != CONFIG_SNAP_PAGE_VALID) return CONFIG_SAVE_REFUSED;
   report->target_valid = 1u;
   report->generation = target.generation;
-  if (!io->power_ok || !io->power_ok(io->ctx)) return CONFIG_SAVE_IO_ERROR;
+  if (!io_ready(io, 0u)) return CONFIG_SAVE_IO_ERROR;
   if (io->unlock(io->ctx) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
   config_save_result_t result = CONFIG_SAVE_OK;
   if (io->erase_page(io->ctx, target_page) != CONFIG_IO_OK) {
     result = CONFIG_SAVE_IO_ERROR;
-    goto done;
+    goto refresh;
   }
   if (read_page(io, target_page, work_pages[target_page]) != CONFIG_IO_OK ||
       !all_ff(work_pages[target_page], CONFIG_SNAPSHOT_PAGE_BYTES)) {
     result = CONFIG_SAVE_UNCERTAIN;
     report->target_valid = 0u;
-    goto done;
+    goto refresh;
   }
   report->target_valid = 0u;
-  if (read_page(io, source_page, source_buf) != CONFIG_IO_OK ||
-      config_snapshot_crc32(source_buf, CONFIG_SNAPSHOT_PAGE_BYTES) != source_hash) {
+  if (read_page(io, source_page, work_pages[source_page]) != CONFIG_IO_OK ||
+      config_snapshot_crc32(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES) != source_hash) {
     result = CONFIG_SAVE_UNCERTAIN;
     report->source_preserved = 0u;
   }
+  goto done;
+refresh:
+  if (read_page(io, target_page, work_pages[target_page]) == CONFIG_IO_OK) {
+    config_snapshot_page_t after;
+    config_snapshot_inspect_page(work_pages[target_page], rules, &after);
+    report->target_hash = config_snapshot_crc32(work_pages[target_page], CONFIG_SNAPSHOT_PAGE_BYTES);
+    report->target_valid = (after.state == CONFIG_SNAP_PAGE_VALID) ? 1u : 0u;
+    if (!report->target_valid) result = CONFIG_SAVE_UNCERTAIN;
+  } else {
+    report->target_valid = 0u;
+    result = CONFIG_SAVE_UNCERTAIN;
+  }
+  if (read_page(io, source_page, work_pages[source_page]) == CONFIG_IO_OK) {
+    report->source_hash = config_snapshot_crc32(work_pages[source_page], CONFIG_SNAPSHOT_PAGE_BYTES);
+    report->source_preserved = (report->source_hash == expected_source_hash) ? 1u : 0u;
+    if (!report->source_preserved) result = CONFIG_SAVE_UNCERTAIN;
+  } else {
+    report->source_preserved = 0u;
+    result = CONFIG_SAVE_UNCERTAIN;
+  }
 done:
-  if (io->lock) io->lock(io->ctx);
+  io->lock(io->ctx);
+  report->result = result;
+  return result;
+}
+
+config_save_result_t config_snapshot_service_discard_inactive(const config_flash_backend_t *io,
+                                                              const config_snapshot_rules_t *rules,
+                                                              const config_save_permissions_t *perm,
+                                                              config_discard_report_t *report) {
+  if (report) memset(report, 0, sizeof(*report));
+  if (report) { report->active_page = 0xFFu; report->discarded_page = 0xFFu; }
+  if (!io || !rules || !perm || !report) return CONFIG_SAVE_REFUSED;
+  if (!permissions_ok(perm) || !perm->service_mode) return CONFIG_SAVE_REFUSED;
+  if (!backend_contract_ok(io)) return CONFIG_SAVE_REFUSED;
+
+  if (read_page(io, 0u, work_pages[0]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
+  if (read_page(io, 1u, work_pages[1]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
+  config_snapshot_page_t pg[2];
+  for (uint8_t p = 0u; p < 2u; p++) {
+    config_snapshot_inspect_page(work_pages[p], rules, &pg[p]);
+  }
+  int like[2];
+  like[0] = new_format_like(work_pages[0], &pg[0]);
+  like[1] = new_format_like(work_pages[1], &pg[1]);
+  int erased[2];
+  erased[0] = all_ff(work_pages[0], CONFIG_SNAPSHOT_PAGE_BYTES);
+  erased[1] = all_ff(work_pages[1], CONFIG_SNAPSHOT_PAGE_BYTES);
+
+  int kept = -1, discarded = -1;
+  if (pg[0].state == CONFIG_SNAP_PAGE_VALID && pg[1].state != CONFIG_SNAP_PAGE_VALID && !erased[1]) {
+    kept = 0; discarded = 1;
+  } else if (pg[1].state == CONFIG_SNAP_PAGE_VALID && pg[0].state != CONFIG_SNAP_PAGE_VALID && !erased[0]) {
+    kept = 1; discarded = 0;
+  } else if (!like[0] && !erased[0] && like[1] && pg[1].state != CONFIG_SNAP_PAGE_VALID) {
+    kept = 0; discarded = 1;
+  } else if (!like[1] && !erased[1] && like[0] && pg[0].state != CONFIG_SNAP_PAGE_VALID) {
+    kept = 1; discarded = 0;
+  }
+
+  if (discarded < 0) {
+    if (pg[0].state == CONFIG_SNAP_PAGE_VALID || pg[1].state == CONFIG_SNAP_PAGE_VALID ||
+        (!like[0] && !erased[0]) || (!like[1] && !erased[1])) {
+      return CONFIG_SAVE_NO_CHANGE;
+    }
+    return CONFIG_SAVE_REFUSED;
+  }
+  report->active_page = (uint8_t)kept;
+  report->discarded_page = (uint8_t)discarded;
+  report->active_hash = config_snapshot_crc32(work_pages[kept], CONFIG_SNAPSHOT_PAGE_BYTES);
+  report->active_preserved = 1u;
+  if (!io_ready(io, 0u)) return CONFIG_SAVE_IO_ERROR;
+  if (io->unlock(io->ctx) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
+  config_save_result_t result = CONFIG_SAVE_OK;
+  if (io->erase_page(io->ctx, (uint8_t)discarded) != CONFIG_IO_OK) {
+    result = CONFIG_SAVE_IO_ERROR;
+  } else if (read_page(io, (uint8_t)discarded, work_pages[discarded]) != CONFIG_IO_OK ||
+             !all_ff(work_pages[discarded], CONFIG_SNAPSHOT_PAGE_BYTES)) {
+    result = CONFIG_SAVE_UNCERTAIN;
+  }
+  if (read_page(io, (uint8_t)kept, work_pages[kept]) != CONFIG_IO_OK ||
+      config_snapshot_crc32(work_pages[kept], CONFIG_SNAPSHOT_PAGE_BYTES) != report->active_hash) {
+    report->active_preserved = 0u;
+    result = CONFIG_SAVE_UNCERTAIN;
+  } else if (pg[kept].state == CONFIG_SNAP_PAGE_VALID) {
+    config_snapshot_page_t after;
+    config_snapshot_inspect_page(work_pages[kept], rules, &after);
+    if (after.state != CONFIG_SNAP_PAGE_VALID) {
+      report->active_preserved = 0u;
+      result = CONFIG_SAVE_UNCERTAIN;
+    }
+  }
+  io->lock(io->ctx);
   report->result = result;
   return result;
 }

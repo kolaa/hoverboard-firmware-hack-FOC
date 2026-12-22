@@ -787,6 +787,7 @@ static void test_migration(void) {
   config_snapshot_rules_t r = rules_default();
   config_logical_t l = logical_default(1u);
   config_save_permissions_t p = perms_ok();
+  p.service_mode = 1;
   test_io_t t;
   io_init(&t);
   uint8_t legacy[CONFIG_SNAPSHOT_PAGE_BYTES];
@@ -819,7 +820,7 @@ static void test_migration(void) {
   /* Service completion erases only the verified legacy source. */
   uint8_t target_before[CONFIG_SNAPSHOT_PAGE_BYTES];
   memcpy(target_before, t.flash.pages[1], sizeof(target_before));
-  expect(config_snapshot_migration_complete(&b, &r, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_OK &&
+  expect(config_snapshot_migration_complete(&b, &r, &p, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_OK &&
          mrep.source_preserved == 0u && mrep.target_valid == 1u,
          "verified migration completion erases the legacy source");
   expect(page_is_ff(&t, 0) && memcmp(t.flash.pages[1], target_before, sizeof(target_before)) == 0,
@@ -832,7 +833,7 @@ static void test_migration(void) {
   b = io_backend(&t);
   expect(config_snapshot_migrate_legacy(&b, &r, &l, &p, 0u, 1u, &mrep) == CONFIG_SAVE_OK,
          "second migration for rollback succeeds");
-  expect(config_snapshot_migration_rollback(&b, &r, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_OK &&
+  expect(config_snapshot_migration_rollback(&b, &r, &p, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_OK &&
          mrep.source_preserved == 1u && mrep.target_valid == 0u,
          "service rollback erases the new target and keeps the legacy source");
   expect(memcmp(t.flash.pages[0], legacy, sizeof(legacy)) == 0 && page_is_ff(&t, 1),
@@ -873,12 +874,138 @@ static void test_migration(void) {
          "migration succeeds before completion abort");
   flash_reset_journal(&t.flash);
   flash_inject_io_error(&t.flash, FLASH_OP_ERASE, 0, 0, 1);
-  expect(config_snapshot_migration_complete(&b, &r, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_IO_ERROR &&
+  expect(config_snapshot_migration_complete(&b, &r, &p, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_IO_ERROR &&
          memcmp(t.flash.pages[0], legacy, sizeof(legacy)) == 0,
          "failed completion erase preserves the legacy source");
   config_snapshot_page_t tp2;
   config_snapshot_inspect_page(t.flash.pages[1], &r, &tp2);
   expect(tp2.state == CONFIG_SNAP_PAGE_VALID, "target snapshot stays valid after failed completion");
+}
+
+static void test_recovery_and_reporting(void) {
+  config_snapshot_rules_t r = rules_default();
+  config_logical_t l1 = logical_default(1u), l2 = logical_default(2u), l3 = logical_default(3u);
+  l2.i_max_left = l2.i_max_right = 11000;
+  l3.n_max_left = l3.n_max_right = 15000;
+  config_save_permissions_t p = perms_ok();
+  config_save_permissions_t ps = perms_ok();
+  ps.service_mode = 1;
+  uint8_t img1[CONFIG_SNAPSHOT_PAGE_BYTES], img2[CONFIG_SNAPSHOT_PAGE_BYTES];
+  oracle_encode(&l1, &binding, img1, CONFIG_SNAPSHOT_COMMIT);
+  oracle_encode(&l2, &binding, img2, CONFIG_SNAPSHOT_COMMIT);
+
+  /* Interrupted save: service discard clears the incomplete target. */
+  test_io_t t;
+  io_init(&t);
+  install_page(&t, 0, img1);
+  flash_inject_io_error_after(&t.flash, FLASH_OP_PROGRAM16, 1, -1, 3, 1);
+  config_flash_backend_t b = io_backend(&t);
+  config_save_report_t rep;
+  expect(config_snapshot_save(&b, &r, &l2, &p, &rep) == CONFIG_SAVE_IO_ERROR,
+         "interrupted save leaves an incomplete target");
+  config_snapshot_page_t pages[2];
+  config_snapshot_inspect_page(t.flash.pages[0], &r, &pages[0]);
+  config_snapshot_inspect_page(t.flash.pages[1], &r, &pages[1]);
+  config_selection_t sel;
+  expect(config_snapshot_select(pages, &r, &sel) == CONFIG_SELECT_INTERRUPTED,
+         "interrupted save blocks selection as INTERRUPTED");
+  flash_clear_injections(&t.flash);
+  config_discard_report_t drep;
+  int ops_before = t.op_count;
+  uint32_t unlock_before = (uint32_t)t.unlock_count;
+  expect(config_snapshot_service_discard_inactive(&b, &r, &p, &drep) == CONFIG_SAVE_REFUSED &&
+         t.op_count == ops_before && (uint32_t)t.unlock_count == unlock_before,
+         "discard without service mode is refused");
+  expect(config_snapshot_service_discard_inactive(&b, &r, &ps, &drep) == CONFIG_SAVE_OK &&
+         drep.active_page == 0u && drep.discarded_page == 1u && drep.active_preserved == 1u,
+         "service discard clears the incomplete inactive target");
+  expect(page_is_ff(&t, 1) && memcmp(t.flash.pages[0], img1, sizeof(img1)) == 0,
+         "discard preserves the active page and erases only the incomplete target");
+  config_snapshot_inspect_page(t.flash.pages[0], &r, &pages[0]);
+  config_snapshot_inspect_page(t.flash.pages[1], &r, &pages[1]);
+  expect(config_snapshot_select(pages, &r, &sel) == CONFIG_SELECT_VALID && sel.active_page == 0,
+         "after discard the active snapshot is selectable again");
+
+  /* Partial erase of the old target: discard clears the corrupt inactive page. */
+  io_init(&t);
+  install_page(&t, 0, img1);
+  install_page(&t, 1, img2);
+  uint8_t mask[FLASH_PAGE_SIZE];
+  memset(mask, 0, sizeof(mask));
+  for (int i = 0; i < FLASH_PAGE_SIZE; i += 11) mask[i] = 0x80u;
+  flash_inject_erase_mask(&t.flash, 0, mask);
+  b = io_backend(&t);
+  expect(config_snapshot_save(&b, &r, &l3, &p, &rep) == CONFIG_SAVE_IO_ERROR,
+         "partial erase fails the save");
+  flash_clear_injections(&t.flash);
+  expect(config_snapshot_service_discard_inactive(&b, &r, &ps, &drep) == CONFIG_SAVE_OK &&
+         drep.active_page == 1u && drep.discarded_page == 0u,
+         "service discard clears a partially erased inactive page");
+  expect(page_is_ff(&t, 0) && memcmp(t.flash.pages[1], img2, sizeof(img2)) == 0,
+         "discard preserves the newer active page after partial erase");
+
+  /* Interrupted migration before commit: discard the incomplete target, retry. */
+  uint8_t legacy[CONFIG_SNAPSHOT_PAGE_BYTES];
+  build_legacy_page(legacy);
+  uint32_t legacy_hash = oracle_crc32(legacy, CONFIG_SNAPSHOT_PAGE_BYTES);
+  io_init(&t);
+  install_page(&t, 0, legacy);
+  memset(t.flash.pages[1], 0xFF, FLASH_PAGE_SIZE);
+  flash_inject_io_error_after(&t.flash, FLASH_OP_PROGRAM16, 1, -1, 2, 1);
+  b = io_backend(&t);
+  config_migration_report_t mrep;
+  expect(config_snapshot_migrate_legacy(&b, &r, &l1, &ps, 0u, 1u, &mrep) == CONFIG_SAVE_IO_ERROR,
+         "migration abort leaves an incomplete target");
+  flash_clear_injections(&t.flash);
+  expect(config_snapshot_service_discard_inactive(&b, &r, &ps, &drep) == CONFIG_SAVE_OK &&
+         drep.active_page == 0u && drep.discarded_page == 1u,
+         "service discard clears an interrupted migration target");
+  expect(page_is_ff(&t, 1) && memcmp(t.flash.pages[0], legacy, sizeof(legacy)) == 0,
+         "migration discard preserves the legacy source");
+  expect(config_snapshot_migrate_legacy(&b, &r, &l1, &ps, 0u, 1u, &mrep) == CONFIG_SAVE_OK,
+         "migration can be retried after discarding the incomplete target");
+
+  /* Partial erase during migration completion: discard the damaged source. */
+  io_init(&t);
+  install_page(&t, 0, legacy);
+  memset(t.flash.pages[1], 0xFF, FLASH_PAGE_SIZE);
+  b = io_backend(&t);
+  expect(config_snapshot_migrate_legacy(&b, &r, &l1, &ps, 0u, 1u, &mrep) == CONFIG_SAVE_OK,
+         "migration succeeds before partial completion erase");
+  flash_inject_erase_mask(&t.flash, 0, mask);
+  expect(config_snapshot_migration_complete(&b, &r, &ps, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_UNCERTAIN &&
+         mrep.source_preserved == 0u && mrep.target_valid == 1u,
+         "partial completion erase reports source lost and target valid");
+  flash_clear_injections(&t.flash);
+  expect(config_snapshot_service_discard_inactive(&b, &r, &ps, &drep) == CONFIG_SAVE_OK &&
+         drep.active_page == 1u && drep.discarded_page == 0u,
+         "service discard finishes recovery after partial source erase");
+  expect(page_is_ff(&t, 0), "damaged legacy source is erased after verification of the new target");
+
+  /* Report truthfulness when erase fails before changing bytes. */
+  io_init(&t);
+  install_page(&t, 0, legacy);
+  memset(t.flash.pages[1], 0xFF, FLASH_PAGE_SIZE);
+  b = io_backend(&t);
+  expect(config_snapshot_migrate_legacy(&b, &r, &l1, &ps, 0u, 1u, &mrep) == CONFIG_SAVE_OK,
+         "migration fixture for failed completion");
+  flash_inject_io_error(&t.flash, FLASH_OP_ERASE, 0, 0, 1);
+  expect(config_snapshot_migration_complete(&b, &r, &ps, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_IO_ERROR &&
+         mrep.source_preserved == 1u && mrep.target_valid == 1u,
+         "failed erase before change reports source preserved and target valid");
+  flash_clear_injections(&t.flash);
+  flash_inject_io_error(&t.flash, FLASH_OP_ERASE, 1, 0, 1);
+  expect(config_snapshot_migration_rollback(&b, &r, &ps, 0u, 1u, legacy_hash, &mrep) == CONFIG_SAVE_IO_ERROR &&
+         mrep.source_preserved == 1u && mrep.target_valid == 1u,
+         "failed rollback erase before change reports both pages intact");
+
+  /* Migration refuses a source that already looks like new format. */
+  io_init(&t);
+  install_page(&t, 0, img1);
+  memset(t.flash.pages[1], 0xFF, FLASH_PAGE_SIZE);
+  b = io_backend(&t);
+  expect(config_snapshot_migrate_legacy(&b, &r, &l1, &ps, 0u, 1u, &mrep) == CONFIG_SAVE_REFUSED &&
+         t.op_count == 0, "migration refuses a new-format source page");
 }
 
 int main(void) {
@@ -891,6 +1018,7 @@ int main(void) {
   test_commit_readback_and_program_faults();
   test_erase_failures();
   test_migration();
+  test_recovery_and_reporting();
   printf(failures ? "config snapshot: %d failure(s)\n" : "config snapshot: all tests passed\n", failures);
   return failures ? 1 : 0;
 }
