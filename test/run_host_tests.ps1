@@ -6,25 +6,42 @@ $root = Split-Path -Parent $PSScriptRoot
 $inc  = Join-Path $root "Inc"
 $cc   = "gcc"
 
+# Each entry: Test = main source, Src = extra sources, Inc = extra include dirs,
+# Cflags = extra compiler/linker flags, Args = arguments passed to the executable.
 $tests = @(
-  @{ Name = "frame_parser";   Src = "Src/frame_parser.c";   Test = "test/frame_parser_test.c" },
-  @{ Name = "dma_ring";       Src = "Src/dma_ring.c";       Test = "test/dma_ring_test.c" },
-  @{ Name = "control_safety"; Src = "Src/control_safety.c"; Test = "test/control_safety_test.c" },
-  @{ Name = "arm_session";    Src = "Src/arm_session.c";    Test = "test/arm_session_test.c" },
-  @{ Name = "crc16";          Src = "Src/crc16.c";          Test = "test/crc16_test.c" }
+  @{ Name = "frame_parser";   Src = @("Src/frame_parser.c");   Test = "test/frame_parser_test.c" },
+  @{ Name = "dma_ring";       Src = @("Src/dma_ring.c");       Test = "test/dma_ring_test.c" },
+  @{ Name = "control_safety"; Src = @("Src/control_safety.c"); Test = "test/control_safety_test.c" },
+  @{ Name = "arm_session";    Src = @("Src/arm_session.c");    Test = "test/arm_session_test.c" },
+  @{ Name = "crc16";          Src = @("Src/crc16.c");          Test = "test/crc16_test.c" },
+  # B0 defect reproductions. They are expected to be RED until the matching
+  # fix step (MOE ownership B2, EEPROM B3-B4, ADC clock B5).
+  @{ Name = "moe_model";      Src = @("Src/setup.c", "test/hal_model/hal_model.c");
+     Test = "test/moe_model_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
+  @{ Name = "adc_clock_model"; Src = @();
+     Test = "test/adc_clock_model_test.c"; Args = @($root) },
+  @{ Name = "eeprom_host";     Src = @("Src/eeprom.c", "test/eeprom_host/flash_model.c");
+     Test = "test/eeprom_host_test.c"; Inc = @("test/hal_model") }
 )
 
 $failed = 0
 foreach ($t in $tests) {
   Write-Host ("=== " + $t.Name + " ===")
   $exe = Join-Path $root ("test/" + $t.Name + "_test.exe")
-  & $cc -Wall -Wextra -I $inc (Join-Path $root $t.Test) (Join-Path $root $t.Src) -o $exe
+  $args = @("-Wall", "-Wextra", "-I", $inc)
+  if ($t.Inc)    { foreach ($i in $t.Inc)    { $args += @("-I", (Join-Path $root $i)) } }
+  if ($t.Cflags) { $args += $t.Cflags }
+  $args += (Join-Path $root $t.Test)
+  foreach ($s in $t.Src) { $args += (Join-Path $root $s) }
+  $args += @("-o", $exe)
+  & $cc @args
   if ($LASTEXITCODE -ne 0) {
     Write-Host "COMPILE FAILED"
     $failed++
     continue
   }
-  & $exe
+  if ($t.Args) { & $exe @($t.Args) } else { & $exe }
   if ($LASTEXITCODE -ne 0) {
     $failed++
   } else {
