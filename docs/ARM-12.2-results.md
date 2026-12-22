@@ -73,6 +73,23 @@ ASan/UBSan are unavailable natively on Windows/MinGW (SANITIZER_UNAVAILABLE).
 The Linux environment reached through bash runs them successfully: both the
 instrumented Campaign and the instrumented Full manifest pass.
 
+Independent WSL Ubuntu verification (2026-12-22, GCC 15.2.0, same code as
+`2484237`):
+
+```text
+$ bash test/run_boot_journal_tests.sh sanitize
+flash_model: PASS (0 failure(s))
+record: PASS (0 failure(s))
+recovery: PASS (0 failure(s))
+powercut: PASS (0 failure(s))
+campaign: PASS (0 failure(s))
+RESULT PASS
+
+$ bash test/run_boot_journal_tests.sh sanitize-full
+FULL MANIFEST COMPLETE: 4279928 experiences (ok=2559483 lockout=1720445), hash 7F3F9E54
+RESULT PASS
+```
+
 ## Limitations
 
 - Single-fault model. Arbitrary rollback of the whole image, a coordinated loss
