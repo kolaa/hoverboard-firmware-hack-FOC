@@ -25,4 +25,8 @@ uint32_t ArmIntent_New(ArmIntent *a);
 /* Rising edge of the final enable. Idempotent while it stays high. */
 uint32_t ArmIntent_OnEnable(ArmIntent *a, uint8_t enable);
 
+/* 1 after the 32-bit intent space is exhausted: no new intent can be
+ * distinguished, so the owner permanently refuses new permissions. */
+int ArmIntent_Exhausted(const ArmIntent *a);
+
 #endif /* ARM_INTENT_H */

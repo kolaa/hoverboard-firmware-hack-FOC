@@ -190,6 +190,7 @@ int main(void) {
   PowerOutput_FocStep(&in);
   expect(moe_both(), "ChoppingRestoreAfterRealPreClearedMoe");
 
+
   arm_with(53, &in);
   expect(PowerOutput_Armed(), "fault test armed");
   TIM1->SR = 0; TIM8->SR = 0;
@@ -277,6 +278,15 @@ int main(void) {
   both_updates();
   PowerOutput_FocStep(&in);
   expect(PowerOutput_Armed(), "fresh UEV after the safe write confirms");
+  /* AOE set in the same frame as a chop must latch a hardware fault, not be
+   * silently cleared by the chop. */
+  arm_with(71, &in);
+  TIM1->BDTR |= TIM_BDTR_AOE;
+  PowerOutput_Chop();
+  expect(moe_none() && !PowerOutput_Armed(), "AOE plus chop clears and revokes");
+  expect(PowerOutput_OffCause() == POWER_OFF_CAUSE_HARDWARE_FAULT, "AOE plus chop latches HARDWARE_FAULT");
+  TIM1->BDTR &= ~TIM_BDTR_AOE;
+
 
 #ifdef POWER_OUTPUT_TEST_HOOKS
   /* B2-11: a persistent MOE clear readback failure is terminal. */

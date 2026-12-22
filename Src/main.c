@@ -36,6 +36,7 @@
 #include "board_safety.h"
 #include "board_startup.h"
 #include "power_output_runtime.h"
+#include "transpotter_control.h"
 
 #if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)
 #include "hd44780.h"
@@ -803,10 +804,19 @@ int main(void) {
         int32_t clampR  = CLAMP((int32_t)distanceErr - rotTerm, -850, 850);
         cmdL = (int16_t)((cmdL * 4 - clampL) / 5);
         cmdR = (int16_t)((cmdR * 4 - clampR) / 5);
-        if (distanceErr > 0 && !buttonInhibit && !controlTimeoutLatched) {
+        /* Same decision as before, but in a portable, tested function. */
+        TranspotterControlInput tci;
+        tci.distanceErr           = distanceErr;
+        tci.timeoutGen            = timeoutFlgGen ? 1 : 0;
+        tci.buttonInhibit         = buttonInhibit ? 1 : 0;
+        tci.controlTimeoutLatched = controlTimeoutLatched ? 1 : 0;
+        TranspotterControlOutput tco;
+        Transpotter_Evaluate(&tci, &tco);
+
+        if (tco.enable) {
           enable = 1;
         }
-        if (distanceErr > -300) {
+        if (tco.applyMotion) {
           int16_t tpR, tpL;
           #ifdef INVERT_R_DIRECTION
             tpR = cmdR;

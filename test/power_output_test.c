@@ -213,6 +213,15 @@ int main(void) {
   expect(power_output_request(&p) == 0, "exhausted generation space refused");
   expect(p.exhausted == 1, "exhaustion is recorded");
 
+  /* Intent exhaustion is a permanent refusal, not a wrap. */
+  power_output_init(&p);
+  power_output_set_arm_generation(&p, 0xFFFFFFFFu);
+  uint32_t lastGen = power_output_request(&p);
+  expect(lastGen != 0, "the last intent can be requested once");
+  power_output_revoke(&p);
+  power_output_set_arm_generation(&p, 0xFFFFFFFFu);
+  expect(power_output_request(&p) == 0, "after exhaustion every new intent is refused");
+
   /* B2-12: deadline with reserve. */
   expect(power_output_deadline_ok(1000, 4000, 200) == 1, "deadline with margin accepted");
   expect(power_output_deadline_ok(3800, 4000, 200) == 1, "exact margin boundary accepted");

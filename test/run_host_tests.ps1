@@ -39,6 +39,8 @@ $tests = @(
      Test = "test/startup_rx_test.c" },
   @{ Name = "arm_intent";     Src = @("Src/arm_intent.c");
      Test = "test/arm_intent_test.c" },
+  @{ Name = "transpotter_control"; Src = @("Src/power_output.c", "Src/transpotter_control.c");
+     Test = "test/transpotter_control_test.c"; Cflags = @("-DVARIANT_TRANSPOTTER") },
   @{ Name = "power_output";   Src = @("Src/power_output.c");
      Test = "test/power_output_test.c" },
   @{ Name = "b2_integration"; Src = @("Src/control_safety.c", "Src/power_output.c", "Src/board_safety.c", "Src/arm_intent.c");

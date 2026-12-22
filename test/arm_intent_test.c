@@ -24,8 +24,11 @@ int main(void) {
 
   expect(ArmIntent_New(&a) == 3, "explicit event advances the intent");
 
-  a.generation = 0xFFFFFFFFu;
-  expect(ArmIntent_New(&a) == 1, "generation wrap skips zero");
+  a.generation = 0xFFFFFFFEu;
+  expect(ArmIntent_New(&a) == 0xFFFFFFFFu, "the last intent is reachable");
+  expect(ArmIntent_Exhausted(&a) == 1, "exhaustion is reported");
+  expect(ArmIntent_New(&a) == 0xFFFFFFFFu, "exhaustion does not wrap");
+  expect(ArmIntent_OnEnable(&a, 1) == 0xFFFFFFFFu, "no new intent from the enable edge either");
 
   /* Non-serial profile: only the enable edge, never an ARM command. */
   ArmIntent_Init(&a);

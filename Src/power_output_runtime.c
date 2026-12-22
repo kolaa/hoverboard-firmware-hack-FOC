@@ -125,11 +125,20 @@ void PowerOutput_Inhibit(void) {
   primask_restore(primask);
 }
 
-/* Current-limit path: classify the clear before the owner sees it. */
+/* Current-limit path: classify the clear before the owner sees it. The AOE
+ * check must run before the clear, because clearing MOE also clears AOE. */
 void PowerOutput_Chop(void) {
   uint32_t primask = primask_save();
+  if (((RIGHT_TIM->BDTR | LEFT_TIM->BDTR) & TIM_BDTR_AOE) != 0) {
+    power_output_note_unexpected(&g, POWER_OFF_CAUSE_HARDWARE_FAULT);
+    (void)moe_force_off();
+    primask_restore(primask);
+    return;
+  }
   power_output_note_current_limit(&g);
-  (void)moe_write_both(0);
+  if (!moe_write_both(0)) {
+    (void)moe_force_off();   /* readback failed: escalate, do not trust the clear */
+  }
   primask_restore(primask);
 }
 

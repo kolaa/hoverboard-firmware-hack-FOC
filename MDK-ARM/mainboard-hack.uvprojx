@@ -524,6 +524,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -1148,6 +1153,11 @@
               <FileName>arm_intent.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -1843,6 +1853,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -2536,6 +2551,11 @@
               <FileName>arm_intent.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -3231,6 +3251,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -3924,6 +3949,11 @@
               <FileName>arm_intent.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -4619,6 +4649,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5313,6 +5348,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5937,6 +5977,11 @@
               <FileName>arm_intent.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -6563,6 +6608,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
             </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -7187,6 +7237,11 @@
               <FileName>arm_intent.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\arm_intent.c</FilePath>
+            </File>
+            <File>
+              <FileName>transpotter_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
           </Files>
         </Group>
