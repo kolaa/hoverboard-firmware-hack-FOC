@@ -34,6 +34,7 @@ Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal.c \
 Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_adc.c \
 Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_uart.c \
 Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_i2c.c \
+Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_iwdg.c \
 Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_dma.c \
 Src/system_stm32f1xx.c \
 Src/setup.c \
@@ -50,7 +51,15 @@ Src/power_output.c \
 Src/power_output_runtime.c \
 Src/arm_intent.c \
 Src/transpotter_control.c \
+Src/config_store.c \
+Src/config_inspector.c \
+Src/config_flash_read.c \
 Src/control_rx.c \
+Src/control_safety.c \
+Src/dma_ring.c \
+Src/frame_parser.c \
+Src/arm_session.c \
+Src/crc16.c \
 Src/eeprom.c \
 Src/hd44780.c \
 Src/pcf8574.c \

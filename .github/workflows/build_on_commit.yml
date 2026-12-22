@@ -69,6 +69,18 @@ jobs:
           ./test/check_firmware_layout.ps1 -Elf $elf
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
+    - name: EEPROM read-only ELF symbol check
+      shell: pwsh
+      run: |
+        $mandatory = @(
+          'VARIANT_ADC','VARIANT_USART','VARIANT_NUNCHUK','VARIANT_PPM','VARIANT_PWM',
+          'VARIANT_IBUS','VARIANT_HOVERCAR','VARIANT_HOVERBOARD','VARIANT_TRANSPOTTER',
+          'VARIANT_SKATEBOARD','USART_ST_RC'
+        )
+        foreach ($name in $mandatory) {
+          ./test/check_config_elf.ps1 -Elf ".pio/build/$name/firmware.elf"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
 
     - name: 'Upload Build Artifact'
       uses: actions/upload-artifact@v4

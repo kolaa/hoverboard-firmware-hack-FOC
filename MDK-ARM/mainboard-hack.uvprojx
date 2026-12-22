@@ -529,6 +529,21 @@
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -1158,6 +1173,21 @@
               <FileName>transpotter_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -1858,6 +1888,21 @@
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -2556,6 +2601,21 @@
               <FileName>transpotter_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -3256,6 +3316,21 @@
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -3954,6 +4029,21 @@
               <FileName>transpotter_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -4654,6 +4744,21 @@
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5353,6 +5458,21 @@
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -5982,6 +6102,21 @@
               <FileName>transpotter_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -6613,6 +6748,21 @@
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
             </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -7242,6 +7392,21 @@
               <FileName>transpotter_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\transpotter_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_store.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_store.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_inspector.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_inspector.c</FilePath>
+            </File>
+            <File>
+              <FileName>config_flash_read.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\config_flash_read.c</FilePath>
             </File>
           </Files>
         </Group>

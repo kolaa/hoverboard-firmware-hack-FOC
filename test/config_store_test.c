@@ -68,9 +68,9 @@ static void legacy_default(legacy_page_t *p) {
     p->val[b + 2] = 0u;
     p->val[b + 3] = 1000u;
     p->val[b + 4] = 1u;                /* type 1: normal pot */
-    p->val[b + 5] = 0u;
+    p->val[b + 5] = (uint16_t)(int16_t)-500;
     p->val[b + 6] = 0u;
-    p->val[b + 7] = 4095u;
+    p->val[b + 7] = 500u;
   }
   /* Only the fields required for the compiled input count are present. */
   for (unsigned i = 3u + 8u * INPUTS_NR; i < VIRT_COUNT; i++) p->present[i] = 0;
@@ -118,7 +118,7 @@ static void test_valid_candidate_both_directions(void) {
     expect(snap.input_typ[0][0] == 2 && snap.input_typ[0][1] == 1, "input types are preserved");
     expect(snap.input_min[0][0] == -1000 && snap.input_mid[0][0] == 0 && snap.input_max[0][0] == 1000,
            "signed input limits are preserved");
-    expect(snap.input_max[0][1] == 4095, "second channel limit is preserved");
+    expect(snap.input_max[0][1] == 500, "second channel limit is preserved");
 
     uint16_t v = 0;
     expect(config_store_debug_value(1001u, &v) == 1 && v == 12000u,
@@ -214,6 +214,14 @@ static void mutate_type2_mid_equals_min(legacy_page_t *p) { p->val[5] = p->val[4
 static void mutate_type2_mid_equals_max(legacy_page_t *p) { p->val[5] = p->val[6]; }
 static void mutate_wrong_profile_key(legacy_page_t *p) { p->val[0] = 0x1001u; }
 static void mutate_extra_input_field(legacy_page_t *p) { p->present[11] = 1; p->val[11] = 1; }
+static void mutate_input_min_below_range(legacy_page_t *p) { p->val[4] = (uint16_t)(int16_t)-1001; }
+static void mutate_input_max_above_range(legacy_page_t *p) { p->val[6] = 1001u; }
+static void mutate_type1_mid_below_min(legacy_page_t *p) {
+  p->val[3] = 1u; p->val[4] = 500u; p->val[5] = 0u; p->val[6] = 1000u;
+}
+static void mutate_type1_mid_above_max(legacy_page_t *p) {
+  p->val[7] = 1u; p->val[8] = (uint16_t)(int16_t)-1000; p->val[9] = 1000u; p->val[10] = 500u;
+}
 
 static void expect_invalid_mutation(const char *name, mutation_fn mutate) {
   legacy_page_t p;
@@ -251,6 +259,8 @@ static void test_field_validation(void) {
   expect_invalid_mutation("type 2 mid equals min", mutate_type2_mid_equals_min);
   expect_invalid_mutation("type 2 mid equals max", mutate_type2_mid_equals_max);
   expect_invalid_mutation("key of another profile", mutate_wrong_profile_key);
+  expect_invalid_mutation("input min below channel range", mutate_input_min_below_range);
+  expect_invalid_mutation("input max above channel range", mutate_input_max_above_range);
   (void)mutate_nothing;
 
   /* An extra input field is an address conflict for the compiled schema. */
@@ -263,6 +273,26 @@ static void test_field_validation(void) {
   expect(config_store_load() == 0 && config_store_status() == CONFIG_STORE_STATUS_AMBIGUOUS &&
          config_store_get_usart_snapshot(&snap) == 0,
          "extra input field for compiled input count is rejected as an address conflict");
+}
+
+static void test_type1_unused_mid(void) {
+  legacy_page_t p;
+  legacy_default(&p);
+  /* HOVERCAR-style normal-pot calibrations have mid outside [min,max];
+   * the firmware ignores mid for type 1, so the loader must accept them. */
+  mutate_type1_mid_below_min(&p);
+  mutate_type1_mid_above_max(&p);
+  fresh_mapped(-1);
+  write_legacy_page(0, &p);
+  config_usart_snapshot_t snap;
+  expect(config_store_load() == 1 && config_store_get_usart_snapshot(&snap) == 1,
+         "type 1 ignores unused mid ordering");
+  expect(snap.input_typ[0][0] == 1 && snap.input_typ[0][1] == 1,
+         "type 1 values are preserved");
+  expect(snap.input_min[0][0] == 500 && snap.input_mid[0][0] == 0 && snap.input_max[0][0] == 1000,
+         "type 1 first channel is preserved");
+  expect(snap.input_min[0][1] == -1000 && snap.input_mid[0][1] == 1000 && snap.input_max[0][1] == 500,
+         "type 1 second channel is preserved");
 }
 
 static void test_latest_value_wins(void) {
@@ -324,6 +354,7 @@ int main(void) {
   test_empty_pages();
   test_ambiguous_pages();
   test_field_validation();
+  test_type1_unused_mid();
   test_latest_value_wins();
   test_no_write_counter_sensitivity();
 

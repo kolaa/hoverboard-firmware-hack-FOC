@@ -251,7 +251,8 @@ static void fillDiagnostics(SerialDiagnostics *d, uint8_t type) {
                     | (timeoutFlgSerial ? DIAG_FAULT_SERIAL_TIMEOUT : 0)
                     | (timeoutFlgGen ? DIAG_FAULT_GENERAL_TIMEOUT : 0)
                     | (controlTimeoutLatched ? DIAG_FAULT_TIMEOUT_LATCH : 0)
-                    | (uartDmaOverflowCount ? DIAG_FAULT_UART_DMA_OVF : 0);
+                    | (uartDmaOverflowCount ? DIAG_FAULT_UART_DMA_OVF : 0)
+                    | ((board_safety_first_cause() == BOARD_DIAG_CONFIG_INVALID) ? DIAG_FAULT_CONFIG_INVALID : 0);
   d->uart_errors     = uartErrorCount;
   d->checksum_errors = checksumErrorCount;
   d->firmware_version = FW_VERSION;
@@ -410,6 +411,51 @@ static void revokeMoeIntent(void) {
   PowerOutput_Revoke();
 }
 
+/* Safe terminal service mode for an invalid/ambiguous configuration.
+ * Timers/ADC/FOC are not initialized, both bridges are forced off, and the
+ * UARTs keep serving diagnostics, read-only dump and DISARM requests. */
+static void configInvalidServiceLoop(void) {
+  enable = 0;
+  armRequested = 0;
+  board_safety_latch(BOARD_DIAG_CONFIG_INVALID);
+  TIM1->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  TIM8->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = TIM1->CCR4 = 0;
+  TIM8->CCR1 = TIM8->CCR2 = TIM8->CCR3 = TIM8->CCR4 = 0;
+
+  inputControlRxBegin();
+  sendDiagnostics(0);
+  sendArmStateIfChanged();
+  uint32_t lastDiag = HAL_GetTick();
+  for (;;) {
+    iwdgRefresh();
+    #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    if (usart2_rx_error)   { usart2_rx_recover(); }
+    if (usart2_rx_pending) { usart2_rx_pending = 0; usart2_rx_check(); }
+    #endif
+    #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    if (usart3_rx_error)   { usart3_rx_recover(); }
+    if (usart3_rx_pending) { usart3_rx_pending = 0; usart3_rx_check(); }
+    #endif
+    #if defined(DEBUG_SERIAL_PROTOCOL)
+    process_debug();
+    #endif
+    /* Never leave the disabled state even if a command was parsed. */
+    armRequested = 0;
+    enable = 0;
+    if ((uint32_t)(HAL_GetTick() - lastDiag) >= 500u) {
+      lastDiag = HAL_GetTick();
+      sendDiagnostics(0);
+    }
+    sendArmStateIfChanged();
+    armStatusService();
+    #if defined(FEEDBACK_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART3)
+    diagnosticsService();
+    #endif
+    HAL_Delay(5);
+  }
+}
+
 int main(void) {
 
   HAL_Init();
@@ -482,7 +528,7 @@ int main(void) {
     #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
     printf("CONFIG_INVALID: EEPROM read failed, outputs stay inhibited\r\n");
     #endif
-    board_startup_fail(BOARD_DIAG_CONFIG_INVALID);
+    configInvalidServiceLoop();
   }
   MX_TIM_Init();
   PowerOutput_Init();   // single MOE owner; timers are configured with MOE=0

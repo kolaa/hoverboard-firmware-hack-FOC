@@ -33,11 +33,34 @@ function Get-ConfigViolations([string]$root) {
   )
 
   foreach ($f in $srcFiles) {
-    if ($f.Name -eq 'eeprom.c') { continue }
+    $lines = @(Get-Content -LiteralPath $f.FullName)
     $n = 0
-    foreach ($line in (Get-Content -LiteralPath $f.FullName)) {
+    $insideGuard = $false
+    $guardDepth = 0
+    foreach ($line in $lines) {
       $n++
       $trim = $line.Trim()
+      if ($f.Name -eq 'eeprom.c') {
+        if (-not $insideGuard) {
+          if ($trim -match '^#\s*(ifdef\s+EEPROM_LEGACY_ENABLE|if\s+defined\s*\(\s*EEPROM_LEGACY_ENABLE\s*\))') {
+            $insideGuard = $true
+            $guardDepth = 1
+            continue
+          }
+        } else {
+          if ($trim -match '^#\s*(if|ifdef|ifndef)\b') { $guardDepth++; continue }
+          if ($trim -match '^#\s*endif\b') {
+            $guardDepth--
+            if ($guardDepth -eq 0) { $insideGuard = $false }
+            continue
+          }
+          if ($trim -match '^#\s*else\b' -and $guardDepth -eq 1) {
+            $insideGuard = $false
+            continue
+          }
+          continue
+        }
+      }
       if ($trim.StartsWith('//') -or $trim.StartsWith('*') -or $trim.StartsWith('/*')) { continue }
       foreach ($p in $forbidden) {
         if ($line -match $p.Pattern) {
@@ -111,9 +134,69 @@ function Get-ConfigViolations([string]$root) {
   else {
     if ($main -notmatch 'configLoad\s*\(') { Add "main no longer calls configLoad" }
     if ($main -notmatch 'config_store_arm_allowed\s*\(') { Add "main does not apply the configuration ARM gate" }
+    if ($main -notmatch 'board_safety_latch\s*\(\s*BOARD_DIAG_CONFIG_INVALID\s*\)') {
+      Add "CONFIG_INVALID no longer latches the diagnostic reason"
+    }
+    if ($main -notmatch 'if\s*\(\s*!configLoad\s*\(\s*\)\s*\)\s*\{[\s\S]*?configInvalidServiceLoop\s*\(') {
+      Add "configLoad failure no longer enters the safe diagnostic service loop"
+    }
+    if ($main -notmatch 'configInvalidServiceLoop\s*\([^)]*\)\s*\{[\s\S]*?sendDiagnostics\s*\(' -or
+        $main -notmatch 'configInvalidServiceLoop\s*\([^)]*\)\s*\{[\s\S]*?sendArmStateIfChanged\s*\(') {
+      Add "CONFIG_INVALID diagnostic/DISARM frames are missing"
+    }
+    if ($main -notmatch 'DIAG_FAULT_CONFIG_INVALID') {
+      Add "diagnostics frame no longer reports CONFIG_INVALID"
+    }
   }
 
   return $script:cfgViolations
+}
+
+function Get-BuildSourceViolations([string]$root) {
+  $script:buildViolations = @()
+  $srcDir = Join-Path $root "Src"
+  $make = Join-Path $root "Makefile"
+  if (-not (Test-Path -LiteralPath $make -PathType Leaf)) {
+    $script:buildViolations += "Makefile is missing"
+  } else {
+    $makeText = Get-Content -LiteralPath $make -Raw
+    if (Test-Path -LiteralPath $srcDir -PathType Container) {
+      foreach ($f in (Get-ChildItem -LiteralPath $srcDir -Filter *.c)) {
+        $need = "Src/$($f.Name)"
+        if ($makeText -notmatch [regex]::Escape($need)) {
+          $script:buildViolations += "Makefile is missing $need"
+        }
+      }
+    }
+    if ($makeText -notmatch [regex]::Escape('Drivers/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal_iwdg.c')) {
+      $script:buildViolations += "Makefile is missing stm32f1xx_hal_iwdg.c"
+    }
+  }
+  $proj = Join-Path $root "MDK-ARM/mainboard-hack.uvprojx"
+  if (-not (Test-Path -LiteralPath $proj -PathType Leaf)) {
+    $script:buildViolations += "MDK-ARM/mainboard-hack.uvprojx is missing"
+  } else {
+    try {
+      [xml]$xml = Get-Content -LiteralPath $proj -Raw
+      $targets = @($xml.Project.Targets.Target)
+      if ($targets.Count -eq 0) { $script:buildViolations += "Keil project has no targets" }
+      $srcNames = @()
+      if (Test-Path -LiteralPath $srcDir -PathType Container) {
+        $srcNames = @(Get-ChildItem -LiteralPath $srcDir -Filter *.c | ForEach-Object { $_.Name })
+      }
+      foreach ($t in $targets) {
+        $names = @($t.Groups.Group | ForEach-Object { $_.Files.File } | ForEach-Object { $_.FileName })
+        foreach ($need in $srcNames) {
+          if ($names -notcontains $need) {
+            $script:buildViolations += ("Keil target {0} is missing {1}" -f $t.TargetName, $need)
+          }
+        }
+      }
+    } catch {
+      $script:buildViolations += "Keil project is not valid XML: $($_.Exception.Message)"
+    }
+  }
+  return $script:buildViolations
 }
 
 function Expect([bool]$cond, [string]$what) {
@@ -125,11 +208,16 @@ $script:failures = 0
 $real = @(Get-ConfigViolations $Root)
 Expect ($real.Count -eq 0) "production sources pass the read-only EEPROM audit"
 foreach ($v in $real) { Write-Host "      $v" }
+$realBuild = @(Get-BuildSourceViolations $Root)
+Expect ($realBuild.Count -eq 0) "Makefile and every Keil target include the new config sources"
+foreach ($v in $realBuild) { Write-Host "      $v" }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("cfg_audit_" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
 Copy-Item (Join-Path $Root "Src") $tmp -Recurse
 Copy-Item (Join-Path $Root "Inc") $tmp -Recurse
+Copy-Item (Join-Path $Root "Makefile") $tmp
+Copy-Item (Join-Path $Root "MDK-ARM") $tmp -Recurse
 New-Item -ItemType Directory -Path (Join-Path $tmp "test") -Force | Out-Null
 Copy-Item (Join-Path $Root "test/run_host_tests.ps1") (Join-Path $tmp "test/run_host_tests.ps1")
 
@@ -152,6 +240,14 @@ Add-Content -LiteralPath $utilPath "`nvoid hidden_ee(void) { EE_Init(); }`n"
 Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "reintroduced EE_Init/format is rejected"
 [IO.File]::WriteAllText($utilPath, $utilOrig)
 
+Add-Content -LiteralPath $utilPath "`nvoid hidden_program(void) { HAL_FLASH_Program(0, 0, 0); }`n"
+Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "reintroduced HAL_FLASH_Program is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
+
+Add-Content -LiteralPath $utilPath "`nvoid hidden_reg(void) { FLASH->CR = 0; }`n"
+Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "reintroduced direct FLASH register write is rejected"
+[IO.File]::WriteAllText($utilPath, $utilOrig)
+
 $utilNoStore = $utilOrig.Replace("config_store_load()", "EE_Init()")
 if ($utilNoStore -eq $utilOrig) { throw "config_store_load injection anchor not found" }
 [IO.File]::WriteAllText($utilPath, $utilNoStore)
@@ -163,6 +259,40 @@ if ($legacyUnguarded -eq $legacyOrig) { throw "legacy guard injection anchor not
 [IO.File]::WriteAllText($legacyPath, $legacyUnguarded)
 Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "un-isolated legacy eeprom.c is rejected"
 [IO.File]::WriteAllText($legacyPath, $legacyOrig)
+
+$legacyBeforeGuard = "void hidden_before_guard(void) { HAL_FLASH_Unlock(); }`n" + $legacyOrig
+[IO.File]::WriteAllText($legacyPath, $legacyBeforeGuard)
+Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "unguarded write before the eeprom.c guard is rejected"
+[IO.File]::WriteAllText($legacyPath, $legacyOrig)
+
+$legacyAfterGuard = $legacyOrig + "`nvoid hidden_after_guard(void) { HAL_FLASHEx_Erase(0, 0); }`n"
+[IO.File]::WriteAllText($legacyPath, $legacyAfterGuard)
+Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "unguarded erase after the eeprom.c guard is rejected"
+[IO.File]::WriteAllText($legacyPath, $legacyOrig)
+
+$makePath = Join-Path $tmp "Makefile"
+$makeOrig = Get-Content -LiteralPath $makePath -Raw
+$makeBroken = $makeOrig.Replace("Src/config_store.c \", "")
+if ($makeBroken -eq $makeOrig) { throw "Makefile mutation anchor not found" }
+[IO.File]::WriteAllText($makePath, $makeBroken)
+Expect ((@(Get-BuildSourceViolations $tmp)).Count -gt 0) "Makefile missing config_store.c is rejected"
+[IO.File]::WriteAllText($makePath, $makeOrig)
+
+$projPath = Join-Path $tmp "MDK-ARM/mainboard-hack.uvprojx"
+$projOrig = Get-Content -LiteralPath $projPath -Raw
+$projBroken = $projOrig -replace '<FileName>config_store\.c</FileName>\s*<FileType>1</FileType>\s*<FilePath>\.\.\\Src\\config_store\.c</FilePath>\s*</File>\s*', ''
+if ($projBroken -eq $projOrig) { throw "Keil project mutation anchor not found" }
+[IO.File]::WriteAllText($projPath, $projBroken)
+Expect ((@(Get-BuildSourceViolations $tmp)).Count -gt 0) "Keil target missing config_store.c is rejected"
+[IO.File]::WriteAllText($projPath, $projOrig)
+
+$mainPath = Join-Path $tmp "Src/main.c"
+$mainOrig = Get-Content -LiteralPath $mainPath -Raw
+$mainBroken = $mainOrig.Replace("configInvalidServiceLoop();", "board_startup_fail(BOARD_DIAG_CONFIG_INVALID);")
+if ($mainBroken -eq $mainOrig) { throw "main diagnostic loop injection anchor not found" }
+[IO.File]::WriteAllText($mainPath, $mainBroken)
+Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "removing the CONFIG_INVALID diagnostic loop is rejected"
+[IO.File]::WriteAllText($mainPath, $mainOrig)
 
 Remove-Item $tmp -Recurse -Force
 

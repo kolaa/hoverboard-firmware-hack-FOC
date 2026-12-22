@@ -42,6 +42,15 @@ static void write_valid_page(int page) {
   uint8_t present[VIRT_COUNT];
   memset(val, 0, sizeof(val));
   memset(present, 0, sizeof(present));
+#if defined(VARIANT_ADC)
+  const int16_t raw_min = 0;
+  const int16_t raw_mid = 2048;
+  const int16_t raw_max = 4095;
+#else
+  const int16_t raw_min = -1000;
+  const int16_t raw_mid = 0;
+  const int16_t raw_max = 1000;
+#endif
   val[0] = (uint16_t)FLASH_WRITE_KEY;
   val[1] = 12000u;
   val[2] = 16000u;
@@ -49,13 +58,13 @@ static void write_valid_page(int page) {
   for (unsigned in = 0; in < INPUTS_NR; in++) {
     unsigned b = 3u + 8u * in;
     val[b + 0] = 2u;
-    val[b + 1] = (uint16_t)(int16_t)-1000;
-    val[b + 2] = 0u;
-    val[b + 3] = 1000u;
+    val[b + 1] = (uint16_t)raw_min;
+    val[b + 2] = (uint16_t)raw_mid;
+    val[b + 3] = (uint16_t)raw_max;
     val[b + 4] = 1u;
-    val[b + 5] = 0u;
+    val[b + 5] = (uint16_t)raw_min;
     val[b + 6] = 0u;
-    val[b + 7] = 4095u;
+    val[b + 7] = (uint16_t)raw_max;
     for (unsigned j = 0; j < 8u; j++) present[b + j] = 1;
   }
   memset((void *)(uintptr_t)(page ? PAGE1_ADDR : PAGE0_ADDR), 0xFF, PAGE_BYTES);

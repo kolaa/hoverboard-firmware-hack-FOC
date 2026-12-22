@@ -23,6 +23,8 @@ typedef struct {
   uint8_t input_count;
   int32_t i_max_limit;
   int32_t n_max_limit;
+  int16_t input_min[CONFIG_STORE_MAX_INPUTS];
+  int16_t input_max[CONFIG_STORE_MAX_INPUTS];
 } config_usart_rules_t;
 
 typedef struct {

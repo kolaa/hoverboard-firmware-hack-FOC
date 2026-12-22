@@ -47,6 +47,10 @@ $tests = @(
                                         "Src/board_profile.c", "test/eeprom_host/flash_model.c");
      Test = "test/config_store_legacy_variant_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DDUAL_INPUTS", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
+  @{ Name = "config_store_hovercar"; Src = @("Src/config_store.c", "Src/config_inspector.c", "Src/config_flash_read.c",
+                                            "Src/board_profile.c", "test/eeprom_host/flash_model.c");
+     Test = "test/config_store_hovercar_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_HOVERCAR", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
   # B1 profile contract, compiled once per profile.
   @{ Name = "board_profile_st"; Src = @("Src/board_profile.c");
      Test = "test/board_profile_test.c"; Inc = @("test/hal_model");

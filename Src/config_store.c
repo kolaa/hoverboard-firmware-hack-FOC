@@ -28,11 +28,16 @@ static int get_raw(const config_inspection_t *insp, uint16_t virt, uint16_t *raw
   return config_store_lookup(insp, virt, raw);
 }
 
-static int input_range_ok(uint8_t type, int16_t min, int16_t mid, int16_t max) {
+static int input_range_ok(uint8_t type, int16_t min, int16_t mid, int16_t max,
+                          int16_t range_min, int16_t range_max) {
+  if (range_min >= range_max) return 0;
+  if (min < range_min || min > range_max) return 0;
+  if (mid < range_min || mid > range_max) return 0;
+  if (max < range_min || max > range_max) return 0;
   if (min >= max) return 0;
-  if (mid < min || mid > max) return 0;
+  /* Type 1 (normal pot) does not use mid; only type 2 (middle-resting)
+   * requires mid to lie strictly between the endpoints. */
   if (type == 2u && !(min < mid && mid < max)) return 0;
-  if (type == 1u && mid >= max) return 0;
   return 1;
 }
 
@@ -85,8 +90,10 @@ int config_store_validate_usart(const config_inspection_t *insp,
 
     /* Validate the raw unsigned type before narrowing to uint8_t. */
     if (type_raw[0] > 3u || type_raw[1] > 3u) return 0;
-    if (!input_range_ok((uint8_t)type_raw[0], min[0], mid[0], max[0])) return 0;
-    if (!input_range_ok((uint8_t)type_raw[1], min[1], mid[1], max[1])) return 0;
+    if (!input_range_ok((uint8_t)type_raw[0], min[0], mid[0], max[0],
+                        rules->input_min[i], rules->input_max[i])) return 0;
+    if (!input_range_ok((uint8_t)type_raw[1], min[1], mid[1], max[1],
+                        rules->input_min[i], rules->input_max[i])) return 0;
 
     tmp.input_typ[i][0] = (uint8_t)type_raw[0];
     tmp.input_typ[i][1] = (uint8_t)type_raw[1];
@@ -159,6 +166,23 @@ int config_store_load(void) {
   rules.input_count = (uint8_t)INPUTS_NR;
   rules.i_max_limit = (int32_t)((I_MOT_MAX * A2BIT_CONV) << 4);
   rules.n_max_limit = (int32_t)(N_MOT_MAX << 4);
+  /* Per-channel raw envelopes. Primary ADC inputs are 0..4095; Nunchuk is
+   * -1024..1024; serial/PPM/PWM/iBUS inputs are -1000..1000. An auxiliary
+   * DUAL_INPUTS channel is always a serial/sideboard channel (-1000..1000). */
+  for (uint8_t i = 0; i < CONFIG_STORE_MAX_INPUTS; i++) {
+    rules.input_min[i] = -1000;
+    rules.input_max[i] = 1000;
+  }
+  #if defined(CONTROL_ADC)
+    rules.input_min[0] = 0;
+    rules.input_max[0] = 4095;
+  #elif defined(VARIANT_NUNCHUK)
+    rules.input_min[0] = -1024;
+    rules.input_max[0] = 1024;
+  #else
+    rules.input_min[0] = -1000;
+    rules.input_max[0] = 1000;
+  #endif
   if (!config_store_validate_usart(&inspection, &rules, &usart_snapshot)) {
     status = CONFIG_STORE_STATUS_INVALID;
     return 0;

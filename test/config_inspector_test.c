@@ -331,10 +331,42 @@ static void test_audit_reproduction_states(void) {
   }
 }
 
+static void test_midpage_read_error(void) {
+  fake_backend_t backend;
+  config_inspection_t out;
+  /* Error after a valid header and first slot data: the page must still be
+   * READ_ERROR, and the other page must still be fully classified. */
+  backend_reset(&backend);
+  build_page(0, T_VALID);
+  build_page(1, T_ERASED);
+  backend.fail[0] = 1;
+  backend.fail_offset = 6u;          /* virtual-address half-word of slot 0 */
+  out = inspect_pages(&backend, allowed_two, 2);
+  expect(out.pages[0].state == CONFIG_PAGE_READ_ERROR &&
+         out.pages[1].state == CONFIG_PAGE_ERASED &&
+         out.status == CONFIG_INSPECT_AMBIGUOUS,
+         "mid-page read error is not masked by a valid header");
+
+  /* Error on the last half-word of the page. */
+  backend_reset(&backend);
+  build_page(0, T_VALID);
+  build_page(1, T_ERASED);
+  backend.fail[0] = 1;
+  backend.fail_offset = PAGE_BYTES - 2u;
+  out = inspect_pages(&backend, allowed_two, 2);
+  expect(out.pages[0].state == CONFIG_PAGE_READ_ERROR &&
+         out.pages[1].state == CONFIG_PAGE_ERASED &&
+         out.status == CONFIG_INSPECT_AMBIGUOUS,
+         "read error at the last half-word is detected");
+  expect(backend.reads >= (int)(PAGE_BYTES / 2u),
+         "other page is read after a late-page read error");
+}
+
 int main(void) {
   test_all_state_combinations();
   test_valid_page_contents();
   test_audit_reproduction_states();
+  test_midpage_read_error();
 
   printf(failures ? "config inspector: %d failure(s)\n" : "config inspector: all tests passed\n", failures);
   return failures ? 1 : 0;

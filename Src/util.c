@@ -1389,6 +1389,16 @@ static void handleArmCommand(SerialArmCommand *cmd) {
     return;
   }
 
+  /* ARM is refused until the configuration is trusted; DISARM is always
+   * processed and acknowledged as the safe state. */
+  if (cmd->command != ARM_CMD_DISARM && !config_store_arm_allowed()) {
+    armRequested = 0;
+    enable = 0;
+    sendArmStatus(ARM_STATE_DISARMED, cmd->command, ARM_RESULT_REJECTED,
+                  ARM_REASON_NO_INPUT, cmd->session_id, cmd->sequence);
+    return;
+  }
+
   ArmRequest req;
   req.session       = cmd->session_id;
   req.sequence      = cmd->sequence;
