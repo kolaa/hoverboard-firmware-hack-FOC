@@ -14,6 +14,7 @@
 int test_flash_model_run(void);
 int test_record_run(void);
 int test_recovery_run(void);
+int test_powercut_run(void);
 
 int test_failures = 0;
 
@@ -33,6 +34,9 @@ int main(int argc, char **argv) {
   failed += n;
   n = test_recovery_run();
   printf("recovery: %s (%d failure(s))\n", n == 0 ? "PASS" : "FAIL", n);
+  failed += n;
+  n = test_powercut_run();
+  printf("powercut: %s (%d failure(s))\n", n == 0 ? "PASS" : "FAIL", n);
   failed += n;
 
   if (failed != 0) {

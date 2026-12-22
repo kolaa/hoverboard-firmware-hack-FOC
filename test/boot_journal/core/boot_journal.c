@@ -672,3 +672,101 @@ void boot_journal_inspect(boot_journal_t *j, boot_inspect_t *out) {
   out->plan = BOOT_PLAN_APPEND;
   out->next_counter = counter;
 }
+
+/* Write one halfword, skipping positions that are already erased. The write
+ * order is fixed by the record format; a skipped FFFF is not an end marker. */
+static boot_reason_t write_halfword(boot_journal_t *j, int page, int offset, uint16_t value) {
+  if (value == 0xFFFF) {
+    return BOOT_REASON_NONE;
+  }
+  if (j->storage.program16(j->storage.ctx, (uint32_t)page, (uint32_t)offset, value) != BOOT_IO_OK) {
+    return BOOT_REASON_IO_ERROR;
+  }
+  return BOOT_REASON_NONE;
+}
+
+/* ARM-12.1 section 2.2 step 2: body 0, body 1, verify both, commit 0, commit 1,
+ * verify both. Nothing is published before the last re-read.
+ */
+static boot_reason_t write_pair(boot_journal_t *j, int bank, uint32_t generation, uint32_t counter,
+                                uint16_t slot) {
+  uint8_t expected[BOOT_SLOT_SIZE];
+  boot_record_fields_t fields = {
+      .magic = BOOT_MAGIC_ENTRY, .generation = generation, .counter = counter, .slot = slot};
+  boot_record_encode(expected, &fields, &j->binding);
+
+  for (int copy = 0; copy < 2; copy++) {
+    int page = page_of(bank, copy);
+    int base = slot * BOOT_SLOT_SIZE;
+    for (int h = 0; h < 15; h++) {
+      boot_reason_t r = write_halfword(j, page, base + 2 * h, get_u16(expected + 2 * h));
+      if (r != BOOT_REASON_NONE) {
+        return r;
+      }
+    }
+  }
+
+  uint8_t a[BOOT_SLOT_SIZE];
+  uint8_t b[BOOT_SLOT_SIZE];
+  if (!read_slot(j, page_of(bank, 0), slot, a) || !read_slot(j, page_of(bank, 1), slot, b)) {
+    return BOOT_REASON_IO_ERROR;
+  }
+  if (memcmp(a, expected, 30) != 0 || memcmp(b, expected, 30) != 0) {
+    return BOOT_REASON_VERIFY_FAILED;
+  }
+  if (get_u16(a + 30) != 0xFFFF || get_u16(b + 30) != 0xFFFF) {
+    return BOOT_REASON_VERIFY_FAILED;
+  }
+
+  if (write_halfword(j, page_of(bank, 0), slot * BOOT_SLOT_SIZE + 30, BOOT_COMMIT_VALUE) != BOOT_REASON_NONE) {
+    return BOOT_REASON_IO_ERROR;
+  }
+  if (write_halfword(j, page_of(bank, 1), slot * BOOT_SLOT_SIZE + 30, BOOT_COMMIT_VALUE) != BOOT_REASON_NONE) {
+    return BOOT_REASON_IO_ERROR;
+  }
+
+  if (!read_slot(j, page_of(bank, 0), slot, a) || !read_slot(j, page_of(bank, 1), slot, b)) {
+    return BOOT_REASON_IO_ERROR;
+  }
+  if (memcmp(a, expected, BOOT_SLOT_SIZE) != 0 || memcmp(b, expected, BOOT_SLOT_SIZE) != 0) {
+    return BOOT_REASON_VERIFY_FAILED;
+  }
+  return BOOT_REASON_NONE;
+}
+
+void boot_journal_allocate_once(boot_journal_t *j, boot_alloc_t *out) {
+  memset(out, 0, sizeof(*out));
+  out->status = BOOT_STATUS_LOCKOUT;
+
+  if (j->attempted) {
+    out->reason = BOOT_REASON_ALREADY_ATTEMPTED;
+    return;
+  }
+  j->attempted = true;
+
+  boot_inspect_t scan;
+  boot_journal_inspect(j, &scan);
+  if (scan.status != BOOT_STATUS_OK) {
+    out->reason = scan.reason;
+    return;
+  }
+  if (scan.plan != BOOT_PLAN_APPEND) {
+    /* Transfers (ROTATE / CONTINUE_TRANSFER) are the next stage. */
+    out->reason = BOOT_REASON_AMBIGUOUS_TRANSFER;
+    return;
+  }
+
+  uint32_t slot64 = (uint64_t)scan.next_counter - (uint64_t)scan.previous_limit;
+  boot_reason_t r = write_pair(j, scan.bank, scan.generation, scan.next_counter, (uint16_t)slot64);
+  if (r != BOOT_REASON_NONE) {
+    out->reason = r;
+    return;
+  }
+
+  out->status = BOOT_STATUS_OK;
+  out->reason = BOOT_REASON_NONE;
+  out->generation = scan.generation;
+  out->counter = scan.next_counter;
+  out->boot_id = ((uint64_t)j->binding.installation_id << 32) | (uint64_t)scan.next_counter;
+  out->valid = true;
+}

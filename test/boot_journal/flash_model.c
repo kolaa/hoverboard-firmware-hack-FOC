@@ -92,8 +92,20 @@ flash_result_t flash_program16(flash_t *f, int page, int offset, uint16_t value)
     return FLASH_ERR_IO;
   }
 
-  if (f->program_partial_armed && f->program_partial_page == page && f->program_partial_offset == offset) {
-    uint16_t observed = f->program_partial_observed;
+  if (f->program_lie_armed && f->program_lie_page == page && f->program_lie_offset == offset) {
+    uint16_t stored = f->program_lie_stored;
+    f->program_lie_armed = false;
+    if ((stored & value) != value) {
+      journal_add(f, FLASH_OP_PROGRAM16, page, offset, value, FLASH_ERR_RANGE);
+      return FLASH_ERR_RANGE;
+    }
+    f->pages[page][offset] = (uint8_t)(stored & 0xFF);
+    f->pages[page][offset + 1] = (uint8_t)(stored >> 8);
+    journal_add(f, FLASH_OP_PROGRAM16, page, offset, stored, FLASH_OK);
+    return FLASH_OK;
+  }
+
+  if (f->program_partial_armed && f->program_partial_page == page && f->program_partial_offset == offset) {    uint16_t observed = f->program_partial_observed;
     f->program_partial_armed = false;
     if ((observed & value) != value) {
       /* The injected outcome is not reachable by clearing bits of value. */
@@ -203,6 +215,7 @@ void flash_clear_injections(flash_t *f) {
   f->fail_offset = -1;
   f->fail_count = 0;
   f->program_partial_armed = false;
+  f->program_lie_armed = false;
   f->erase_partial_armed = false;
 }
 
@@ -218,6 +231,13 @@ void flash_inject_program_result(flash_t *f, int page, int offset, uint16_t obse
   f->program_partial_page = page;
   f->program_partial_offset = offset;
   f->program_partial_observed = observed;
+}
+
+void flash_inject_program_lie(flash_t *f, int page, int offset, uint16_t stored) {
+  f->program_lie_armed = true;
+  f->program_lie_page = page;
+  f->program_lie_offset = offset;
+  f->program_lie_stored = stored;
 }
 
 void flash_inject_erase_mask(flash_t *f, int page, const uint8_t mask[FLASH_PAGE_SIZE]) {

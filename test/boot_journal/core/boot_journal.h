@@ -65,10 +65,26 @@ typedef struct {
   boot_storage_t storage;
   boot_binding_t binding;
   bool provisioned;
+  bool attempted; /* allocate_once was already called in this run */
 } boot_journal_t;
+
+typedef struct {
+  boot_status_t status;
+  boot_reason_t reason;
+  bool valid;
+  uint32_t generation;
+  uint32_t counter;
+  uint64_t boot_id;
+} boot_alloc_t;
 
 void boot_journal_init(boot_journal_t *journal, const boot_storage_t *storage, const boot_binding_t *binding,
                        bool provisioned);
+
+/* The only normal-boot operation. Clears the output on entry, scans once,
+ * writes one mirrored pair and publishes valid=true only after both commits
+ * and the final re-read of both slots. A second call in the same context is
+ * ALREADY_ATTEMPTED with no I/O; a failed write is never retried. */
+void boot_journal_allocate_once(boot_journal_t *journal, boot_alloc_t *out);
 
 /* Pure read: never calls program16 or erase_page. */
 void boot_journal_inspect(boot_journal_t *journal, boot_inspect_t *out);

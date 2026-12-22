@@ -61,6 +61,11 @@ typedef struct {
   int program_partial_offset;
   uint16_t program_partial_observed;
 
+  bool program_lie_armed;
+  int program_lie_page;
+  int program_lie_offset;
+  uint16_t program_lie_stored;
+
   bool erase_partial_armed;
   int erase_partial_page;
   uint8_t erase_partial_mask[FLASH_PAGE_SIZE];
@@ -89,6 +94,8 @@ bool flash_journal_op_at(const flash_t *f, size_t index, flash_op_t *op, int *pa
 void flash_clear_injections(flash_t *f);
 void flash_inject_io_error(flash_t *f, flash_op_t op, int page, int offset, int count);
 void flash_inject_program_result(flash_t *f, int page, int offset, uint16_t observed);
+/* Reports success but stores a different (still reachable) halfword. */
+void flash_inject_program_lie(flash_t *f, int page, int offset, uint16_t stored);
 void flash_inject_erase_mask(flash_t *f, int page, const uint8_t mask[FLASH_PAGE_SIZE]);
 
 #endif /* BOOT_JOURNAL_FLASH_MODEL_H */
