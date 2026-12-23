@@ -49,10 +49,6 @@ extern TIM_HandleTypeDef htim_right;
 extern ADC_HandleTypeDef hadc1;
 extern ADC_HandleTypeDef hadc2;
 extern volatile adc_buf_t adc_buffer;
-#if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)
-  extern LCD_PCF8574_HandleTypeDef lcd;
-  extern uint8_t LCDerrorFlag;
-#endif
 
 extern UART_HandleTypeDef huart2;
 extern UART_HandleTypeDef huart3;
@@ -78,7 +74,6 @@ extern InputStruct input2[];            // input structure
 
 extern int16_t speedAvg;                // Average measured speed
 extern int16_t speedAvgAbs;             // Average measured speed in absolute
-volatile uint32_t timeoutCntGen; // Timeout counter for the General timeout (unused in ROS USART)
 volatile uint8_t  timeoutFlgGen = 0; // Timeout Flag for the General timeout (unused in ROS USART)
 extern uint8_t timeoutFlgADC;           // Timeout Flag for for ADC Protection: 0 = OK, 1 = Problem detected (line disconnected or wrong ADC data)
 extern uint8_t timeoutFlgSerial;        // Timeout Flag for Rx Serial command: 0 = OK, 1 = Problem detected (line disconnected or wrong Rx data)
@@ -90,20 +85,6 @@ extern uint8_t enable;                  // global variable for motor enable
 extern uint8_t ctrlModReq;               // final control mode request
 
 extern int16_t batVoltage;              // global variable for battery voltage
-
-#if defined(SIDEBOARD_SERIAL_USART2)
-extern SerialSideboard Sideboard_L;
-#endif
-#if defined(SIDEBOARD_SERIAL_USART3)
-extern SerialSideboard Sideboard_R;
-#endif
-#if (defined(CONTROL_PPM_LEFT) && defined(DEBUG_SERIAL_USART3)) || (defined(CONTROL_PPM_RIGHT) && defined(DEBUG_SERIAL_USART2))
-extern volatile uint16_t ppm_captured_value[PPM_NUM_CHANNELS+1];
-#endif
-#if (defined(CONTROL_PWM_LEFT) && defined(DEBUG_SERIAL_USART3)) || (defined(CONTROL_PWM_RIGHT) && defined(DEBUG_SERIAL_USART2))
-extern volatile uint16_t pwm_captured_ch1_value;
-extern volatile uint16_t pwm_captured_ch2_value;
-#endif
 
 
 //------------------------------------------------------------------------
@@ -332,68 +313,24 @@ void sendDiagnostics(uint8_t type) {
   (void)type;
 }
 #endif
-#if defined(FEEDBACK_SERIAL_USART2)
-static uint8_t sideboard_leds_L;
-#endif
-#if defined(FEEDBACK_SERIAL_USART3)
-static uint8_t sideboard_leds_R;
-#endif
-
-#ifdef VARIANT_TRANSPOTTER
-  uint8_t  nunchuk_connected;
-  extern uint16_t setDistance;           // target distance in cm
-
-  static uint8_t  checkRemote = 0;
-  static uint16_t distance;
-  static int32_t  steering;              // steering, scaled to [-1000, 1000]
-  static int      distanceErr;  
-  static int      lastDistance = 0;
-  static uint16_t transpotter_counter = 0;
-  static uint32_t timeout_lcd_tick = 0;
-#endif
 
 static int16_t    speed;                // local variable for speed. -1000 to 1000
-#ifndef VARIANT_TRANSPOTTER
-  static int16_t  steer;                // local variable for steering. -1000 to 1000
-  static int16_t  steerRateFixdt;       // local fixed-point variable for steering rate limiter
-  static int16_t  speedRateFixdt;       // local fixed-point variable for speed rate limiter
-  static int32_t  steerFixdt;           // local fixed-point variable for steering low-pass filter
-  static int32_t  speedFixdt;           // local fixed-point variable for speed low-pass filter
-#endif
+static int16_t  steer;                // local variable for steering. -1000 to 1000
+static int16_t  steerRateFixdt;       // local fixed-point variable for steering rate limiter
+static int16_t  speedRateFixdt;       // local fixed-point variable for speed rate limiter
+static int32_t  steerFixdt;           // local fixed-point variable for steering low-pass filter
+static int32_t  speedFixdt;           // local fixed-point variable for speed low-pass filter
 
 static uint32_t    buzzerTimer_prev = 0;
 static uint32_t    armingBeepDeadline = 0;   // keep the async arming beep for a while
 static uint32_t    focMaxTick = 0;           // 1 s window for the FOC duration maximum
 static uint32_t    diagLastTick = 0;         // 2 Hz diagnostics period
-#ifndef DISABLE_INACTIVITY_TIMEOUT
-static uint32_t    inactivity_timeout_counter;
-#endif
 
 static uint16_t rate = RATE; // Adjustable rate to support multiple drive modes on startup
 
-#ifndef VARIANT_TRANSPOTTER
 /* Motor arming state machine (see control_safety.c). It only allows the
  * motors to run after valid data AND a confirmed neutral command. */
 static ControlSafety motorSafety;
-#endif
-
-#ifdef VARIANT_TRANSPOTTER
-  #ifdef SUPPORT_LCD
-  /* Integer replacement for LCD_WriteFloat: avoids the soft-float library in the main loop */
-  static void LCD_WriteMeters(LCD_PCF8574_HandleTypeDef *lcd, uint32_t mm) {
-    LCD_WriteNumber(lcd, mm / 1000, 10);
-    LCD_WriteString(lcd, ".");
-    uint16_t frac = (uint16_t)((mm % 1000) / 10);      // 2 decimals
-    if (frac < 10) LCD_WriteString(lcd, "0");
-    LCD_WriteNumber(lcd, frac, 10);
-  }
-  #endif
-#endif
-
-#ifdef MULTI_MODE_DRIVE
-  static uint8_t drive_mode;
-  static uint16_t max_speed;
-#endif
 
 
 /* Fence the current logical ARM intent before dropping the outputs, so an
@@ -424,16 +361,13 @@ static void configInvalidServiceLoop(void) {
   uint8_t ledOn = 0;
   for (;;) {
     iwdgRefresh();
-    #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    #if defined(CONTROL_SERIAL_USART2)
     if (usart2_rx_error)   { usart2_rx_recover(); }
     if (usart2_rx_pending) { usart2_rx_pending = 0; usart2_rx_check(); }
     #endif
-    #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    #if defined(CONTROL_SERIAL_USART3)
     if (usart3_rx_error)   { usart3_rx_recover(); }
     if (usart3_rx_pending) { usart3_rx_pending = 0; usart3_rx_check(); }
-    #endif
-    #if defined(DEBUG_SERIAL_PROTOCOL)
-    process_debug();
     #endif
     /* Never leave the disabled state even if a command was parsed. */
     armRequested = 0;
@@ -551,51 +485,7 @@ int main(void) {
   int32_t board_temp_adcFixdt = adc_buffer.temp << 16;  // Fixed-point filter output initialized with current ADC converted to fixed-point
   int16_t board_temp_adcFilt  = adc_buffer.temp;
 
-  #ifdef MULTI_MODE_DRIVE
-    if (adc_buffer.l_tx2 > input1[0].min + 50 && adc_buffer.l_rx2 > input2[0].min + 50) {
-      drive_mode = 2;
-      max_speed = MULTI_MODE_DRIVE_M3_MAX;
-      rate = MULTI_MODE_DRIVE_M3_RATE;
-      rtP_Left.n_max = rtP_Right.n_max = MULTI_MODE_M3_N_MOT_MAX << 4;
-      rtP_Left.i_max = rtP_Right.i_max = (MULTI_MODE_M3_I_MOT_MAX * A2BIT_CONV) << 4;
-    } else if (adc_buffer.l_tx2 > input1[0].min + 50) {
-      drive_mode = 1;
-      max_speed = MULTI_MODE_DRIVE_M2_MAX;
-      rate = MULTI_MODE_DRIVE_M2_RATE;
-      rtP_Left.n_max = rtP_Right.n_max = MULTI_MODE_M2_N_MOT_MAX << 4;
-      rtP_Left.i_max = rtP_Right.i_max = (MULTI_MODE_M2_I_MOT_MAX * A2BIT_CONV) << 4;
-    } else {
-      drive_mode = 0;
-      max_speed = MULTI_MODE_DRIVE_M1_MAX;
-      rate = MULTI_MODE_DRIVE_M1_RATE;
-      rtP_Left.n_max = rtP_Right.n_max = MULTI_MODE_M1_N_MOT_MAX << 4;
-      rtP_Left.i_max = rtP_Right.i_max = (MULTI_MODE_M1_I_MOT_MAX * A2BIT_CONV) << 4;
-    }
-
-    printf("Drive mode %i selected: max_speed:%i acc_rate:%i \r\n", drive_mode, max_speed, rate);
-  #endif
-
-  #ifndef DISABLE_BUTTON
-  // Loop until button is released (with timeout so a stuck button cannot block the startup)
-  int iButtonTimeout = 0;
-  while(HAL_GPIO_ReadPin(BUTTON_PORT, BUTTON_PIN) && iButtonTimeout++ < 500) {
-    iwdgRefresh();
-    HAL_Delay(10);
-  }
-  #endif
-
-  #ifdef MULTI_MODE_DRIVE
-    // Wait until triggers are released. Exit if timeout elapses (to unblock if the inputs are not calibrated)
-    int iTimeout = 0;
-    while((adc_buffer.l_rx2 + adc_buffer.l_tx2) >= (input1[0].min + input2[0].min) && iTimeout++ < 300) {
-      iwdgRefresh();
-      HAL_Delay(10);
-    }
-  #endif
-
-  #ifndef VARIANT_TRANSPOTTER
   ControlSafety_Init(&motorSafety);
-  #endif
   /* All early checks passed: allow the normal arming path to drive outputs.
    * Any latched reason keeps the image inhibited for its whole lifetime. */
   if (!board_safety_authorize_startup() && !board_safety_image_is_diagnostic()) {
@@ -621,11 +511,11 @@ int main(void) {
     }
 
     // Process USART Rx data in the main loop (the IDLE ISR only flags it)
-    #if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+    #if defined(CONTROL_SERIAL_USART2)
     if (usart2_rx_error)   { usart2_rx_recover(); }
     if (usart2_rx_pending) { usart2_rx_pending = 0; usart2_rx_check(); }
     #endif
-    #if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+    #if defined(CONTROL_SERIAL_USART3)
     if (usart3_rx_error)   { usart3_rx_recover(); }
     if (usart3_rx_pending) { usart3_rx_pending = 0; usart3_rx_check(); }
     #endif
@@ -638,9 +528,8 @@ int main(void) {
     readCommand();                       // Read Command: input1[inIdx].cmd, input2[inIdx].cmd
     calcAvgSpeed();                       // Calculate average measured speed: speedAvg, speedAvgAbs
 
-    #ifndef VARIANT_TRANSPOTTER
-      // ####### MOTOR ARMING: delegated to the control_safety state machine #######
-      uint8_t inputTimeout = timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen;
+    // ####### MOTOR ARMING: delegated to the control_safety state machine #######
+    uint8_t inputTimeout = timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen;
       uint8_t cmdStale     = ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS);
       uint8_t errCode      = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 1 : 0;
 
@@ -724,53 +613,6 @@ int main(void) {
       }
       sendArmStateIfChanged();            // report arm state changes to the ROS2 driver
 
-      // ####### VARIANT_HOVERCAR #######
-      #if defined(VARIANT_HOVERCAR) || defined(VARIANT_SKATEBOARD) || defined(ELECTRIC_BRAKE_ENABLE)
-        uint16_t speedBlend;                                        // Calculate speed Blend, a number between [0, 1] in fixdt(0,16,15)
-        speedBlend = (uint16_t)(((CLAMP(speedAvgAbs,10,60) - 10) << 15) / 50); // speedBlend [0,1] is within [10 rpm, 60rpm]
-      #endif
-
-      #ifdef STANDSTILL_HOLD_ENABLE
-        standstillHold();                                           // Apply Standstill Hold functionality. Only available and makes sense for VOLTAGE or TORQUE Mode
-      #endif
-
-      #ifdef VARIANT_HOVERCAR
-      if (inIdx == CONTROL_ADC) {                                   // Only use use implementation below if pedals are in use (ADC input)
-        if (speedAvgAbs < 60) {                                     // Check if Hovercar is physically close to standstill to enable Double tap detection on Brake pedal for Reverse functionality
-          multipleTapDet(input1[inIdx].cmd, HAL_GetTick(), &MultipleTapBrake); // Brake pedal in this case is "input1" variable
-        }
-
-        if (input1[inIdx].cmd > 30) {                               // If Brake pedal (input1) is pressed, bring to 0 also the Throttle pedal (input2) to avoid "Double pedal" driving
-          input2[inIdx].cmd = (int16_t)((input2[inIdx].cmd * speedBlend) >> 15);
-          cruiseControl((uint8_t)rtP_Left.b_cruiseCtrlEna);         // Cruise control deactivated by Brake pedal if it was active
-        }
-      }
-      #endif
-
-      #ifdef ELECTRIC_BRAKE_ENABLE
-        electricBrake(speedBlend, MultipleTapBrake.b_multipleTap);  // Apply Electric Brake. Only available and makes sense for TORQUE Mode
-      #endif
-
-      #ifdef VARIANT_HOVERCAR
-      if (inIdx == CONTROL_ADC) {                                   // Only use use implementation below if pedals are in use (ADC input)
-        if (speedAvg > 0) {                                         // Make sure the Brake pedal is opposite to the direction of motion AND it goes to 0 as we reach standstill (to avoid Reverse driving by Brake pedal) 
-          input1[inIdx].cmd = (int16_t)((-input1[inIdx].cmd * speedBlend) >> 15);
-        } else {
-          input1[inIdx].cmd = (int16_t)(( input1[inIdx].cmd * speedBlend) >> 15);
-        }
-      }
-      #endif
-
-      #ifdef VARIANT_SKATEBOARD
-        if (input2[inIdx].cmd < 0) {                                // When Throttle is negative, it acts as brake. This condition is to make sure it goes to 0 as we reach standstill (to avoid Reverse driving) 
-          if (speedAvg > 0) {                                       // Make sure the braking is opposite to the direction of motion
-            input2[inIdx].cmd  = (int16_t)(( input2[inIdx].cmd * speedBlend) >> 15);
-          } else {
-            input2[inIdx].cmd  = (int16_t)((-input2[inIdx].cmd * speedBlend) >> 15);
-          }
-        }
-      #endif
-
       // ####### LOW-PASS FILTER #######
       rateLimiter16(input1[inIdx].cmd, rate, &steerRateFixdt);
       rateLimiter16(input2[inIdx].cmd, rate, &speedRateFixdt);
@@ -779,26 +621,7 @@ int main(void) {
       steer = (int16_t)(steerFixdt >> 16);  // convert fixed-point to integer
       speed = (int16_t)(speedFixdt >> 16);  // convert fixed-point to integer
 
-      // ####### VARIANT_HOVERCAR #######
-      #ifdef VARIANT_HOVERCAR
-      if (inIdx == CONTROL_ADC) {               // Only use use implementation below if pedals are in use (ADC input)
-
-        #ifdef MULTI_MODE_DRIVE
-        if (speed >= max_speed) {
-          speed = max_speed;
-        }
-        #endif
-
-        if (!MultipleTapBrake.b_multipleTap) {  // Check driving direction
-          speed = steer + speed;                // Forward driving: in this case steer = Brake, speed = Throttle
-        } else {
-          speed = steer - speed;                // Reverse driving: in this case steer = Brake, speed = Throttle
-        }
-        steer = 0;                              // Do not apply steering to avoid side effects if STEER_COEFFICIENT is NOT 0
-      }
-      #endif
-
-      #if defined(TANK_STEERING) && !defined(VARIANT_HOVERCAR) && !defined(VARIANT_SKATEBOARD) 
+      #ifdef TANK_STEERING
         // Tank steering (no mixing)
         cmdL = steer; 
         cmdR = speed;
@@ -821,162 +644,6 @@ int main(void) {
         outL = cmdL;
       #endif
       setMotorCommands(outL, outR);
-    #endif
-
-    #ifdef VARIANT_TRANSPOTTER
-      /* Emergency control timeout: the analog input is sampled continuously,
-       * so re-arm after 1 s of zero output instead of waiting for a packet. */
-      static uint32_t latchClearTick = 0;
-      if (controlTimeoutLatched) {
-        enable = 0;
-        setMotorCommands(0, 0);
-        if (latchClearTick == 0) {
-          latchClearTick = HAL_GetTick();
-        } else if (HAL_GetTick() - latchClearTick >= 1000) {
-          controlTimeoutLatched = 0;
-          latchClearTick = 0;
-        }
-      } else {
-        latchClearTick = 0;
-      }
-
-      distance    = CLAMP(input1[inIdx].cmd - 180, 0, 4095);
-      steering    = ((int32_t)input2[inIdx].cmd - 2048) * 1000 / 2048;          // [-1000, 1000]
-      int32_t distanceTarget = (int32_t)setDistance * 1345 / 100;               // setDistance is in cm
-      distanceErr = (int)distance - distanceTarget;
-
-      if (nunchuk_connected == 0) {
-        /* Integer version of: cmd = cmd * 0.8 + CLAMP(err +/- steer*|err|*ROT_P) * -0.2 */
-        int32_t rotTerm = ((steering * MAX(ABS(distanceErr), 50)) / 1000) * ((int32_t)(ROT_P * 10)) / 10;
-        int32_t clampL  = CLAMP((int32_t)distanceErr + rotTerm, -850, 850);
-        int32_t clampR  = CLAMP((int32_t)distanceErr - rotTerm, -850, 850);
-        cmdL = (int16_t)((cmdL * 4 - clampL) / 5);
-        cmdR = (int16_t)((cmdR * 4 - clampR) / 5);
-        /* Same decision as before, but in a portable, tested function. */
-        TranspotterControlInput tci;
-        tci.distanceErr           = distanceErr;
-        tci.timeoutGen            = timeoutFlgGen ? 1 : 0;
-        tci.buttonInhibit         = buttonInhibit ? 1 : 0;
-        tci.controlTimeoutLatched = controlTimeoutLatched ? 1 : 0;
-        TranspotterControlOutput tco;
-        Transpotter_Evaluate(&tci, &tco);
-
-        enable = Transpotter_NextEnable((uint8_t)enable, &tco);
-        if (!config_store_arm_allowed()) enable = 0;
-        if (tco.applyMotion) {
-          int16_t tpR, tpL;
-          #ifdef INVERT_R_DIRECTION
-            tpR = cmdR;
-          #else
-            tpR = -cmdR;
-          #endif
-          #ifdef INVERT_L_DIRECTION
-            tpL = -cmdL;
-          #else
-            tpL = cmdL;
-          #endif
-          setMotorCommands(tpL, tpR);
-
-          if (checkRemote) {
-            if (!HAL_GPIO_ReadPin(LED_PORT, LED_PIN)) {
-              //enable = 1;
-            } else {
-              enable = 0;
-            }
-          }
-        }
-        timeoutCntGen = 0;
-        timeoutFlgGen = 0;
-      }
-
-      if (timeoutFlgGen) {
-        setMotorCommands(0, 0);
-        enable = 0;
-        nunchuk_connected = 0;
-        /* Update the LCD at most once per second, without blocking the main loop */
-        if (HAL_GetTick() - timeout_lcd_tick >= 1000) {
-          timeout_lcd_tick = HAL_GetTick();
-          #ifdef SUPPORT_LCD
-            LCD_SetLocation(&lcd,  0, 0); LCD_WriteString(&lcd, "Len:");
-            LCD_SetLocation(&lcd,  8, 0); LCD_WriteString(&lcd, "m(");
-            LCD_SetLocation(&lcd, 14, 0); LCD_WriteString(&lcd, "m)");
-          #endif
-        }
-      }
-
-      if ((int32_t)distance - distanceTarget > 672 && (int32_t)lastDistance - distanceTarget > 672) { // Error, robot too far away! (0.5 m)
-        enable = 0;
-        beepLong(5);
-        #ifdef SUPPORT_LCD
-          LCD_ClearDisplay(&lcd);
-          HAL_Delay(5);
-          LCD_SetLocation(&lcd, 0, 0); LCD_WriteString(&lcd, "Emergency Off!");
-          LCD_SetLocation(&lcd, 0, 1); LCD_WriteString(&lcd, "Keeper too fast.");
-        #endif
-        poweroff(POWEROFF_REASON_ERROR);
-      }
-
-      #ifdef SUPPORT_NUNCHUK
-        if (transpotter_counter % 500 == 0) {
-          if (nunchuk_connected == 0 && enable == 0) {
-              if(Nunchuk_Read() == NUNCHUK_CONNECTED) {
-                #ifdef SUPPORT_LCD
-                  LCD_SetLocation(&lcd, 0, 0); LCD_WriteString(&lcd, "Nunchuk Control");
-                #endif
-                nunchuk_connected = 1;
-	      }
-	    } else {
-              nunchuk_connected = 0;
-	    }
-          }
-        }   
-      #endif
-
-      #ifdef SUPPORT_LCD
-        if (transpotter_counter % 100 == 0) {
-          if (LCDerrorFlag == 1 && enable == 0) {
-
-          } else {
-            if (nunchuk_connected == 0) {
-              LCD_SetLocation(&lcd,  4, 0); LCD_WriteMeters(&lcd, (uint32_t)distance * 1000 / 1345);
-              LCD_SetLocation(&lcd, 10, 0); LCD_WriteMeters(&lcd, (uint32_t)setDistance * 10);
-            }
-            LCD_SetLocation(&lcd,  4, 1); LCD_WriteNumber(&lcd, (unsigned long)batVoltage, 10); LCD_WriteString(&lcd, ".0");
-            // LCD_SetLocation(&lcd, 11, 1); LCD_WriteFloat(&lcd,MAX(ABS(currentR), ABS(currentL)),2);
-          }
-        }
-      #endif
-      if (buttonInhibit || controlTimeoutLatched) {   // never drive during a button sequence or an emergency timeout
-        setMotorCommands(0, 0);
-        enable = 0;
-      }
-
-      /* Connect the analog automaton to the common MOE owner. A rising enable
-       * is a new logical ARM intent; a falling one is fenced. */
-      ArmIntent_OnEnable(&armIntent, enable);
-      PowerOutput_SetArmGeneration(ArmIntent_Current(&armIntent));
-      if (enable) {
-        PowerOutput_Request();
-      } else {
-        PowerOutput_Revoke();
-      }
-      transpotter_counter++;
-    #endif
-
-    // ####### SIDEBOARDS HANDLING #######
-    #if defined(SIDEBOARD_SERIAL_USART2)
-      sideboardSensors((uint8_t)Sideboard_L.sensors);
-    #endif
-    #if defined(FEEDBACK_SERIAL_USART2)
-      sideboardLeds(&sideboard_leds_L);
-    #endif
-    #if defined(SIDEBOARD_SERIAL_USART3)
-      sideboardSensors((uint8_t)Sideboard_R.sensors);
-    #endif
-    #if defined(FEEDBACK_SERIAL_USART3)
-      sideboardLeds(&sideboard_leds_R);
-    #endif
-    
 
     // ####### CALC BOARD TEMPERATURE #######
     filtLowPass32(adc_buffer.temp, TEMP_FILT_COEF, &board_temp_adcFixdt);
@@ -994,19 +661,15 @@ int main(void) {
     // ####### DEBUG SERIAL OUT #######
     #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
       if (main_loop_counter % 25 == 0) {    // Send data periodically every 125 ms      
-        #if defined(DEBUG_SERIAL_PROTOCOL)
-          process_debug();
-        #else
-          printf("in1:%i in2:%i cmdL:%i cmdR:%i BatADC:%i BatV:%i TempADC:%i Temp:%i \r\n",
-            input1[inIdx].raw,        // 1: INPUT1
-            input2[inIdx].raw,        // 2: INPUT2
-            cmdL,                     // 3: output command: [-1000, 1000]
-            cmdR,                     // 4: output command: [-1000, 1000]
-            adc_buffer.batt1,         // 5: for battery voltage calibration
-            batVoltageCalib,          // 6: for verifying battery voltage calibration
-            board_temp_adcFilt,       // 7: for board temperature calibration
-            board_temp_deg_c);        // 8: for verifying board temperature calibration
-        #endif
+        printf("in1:%i in2:%i cmdL:%i cmdR:%i BatADC:%i BatV:%i TempADC:%i Temp:%i \r\n",
+          input1[inIdx].raw,        // 1: INPUT1
+          input2[inIdx].raw,        // 2: INPUT2
+          cmdL,                     // 3: output command: [-1000, 1000]
+          cmdR,                     // 4: output command: [-1000, 1000]
+          adc_buffer.batt1,         // 5: for battery voltage calibration
+          batVoltageCalib,          // 6: for verifying battery voltage calibration
+          board_temp_adcFilt,       // 7: for board temperature calibration
+          board_temp_deg_c);        // 8: for verifying board temperature calibration
       }
     #endif
 
@@ -1021,21 +684,18 @@ int main(void) {
           /* Check the UART state (not the DMA counter): the buffer can only be
            * modified again once the previous DMA transfer is finished. */
           if (huart2.gState == HAL_UART_STATE_READY) {
-            feedbackPrepare(&Feedback_L, (uint16_t)sideboard_leds_L);
+            feedbackPrepare(&Feedback_L, 0);
             HAL_UART_Transmit_DMA(&huart2, (uint8_t *)&Feedback_L, sizeof(Feedback_L));
           }
         #endif
         #if defined(FEEDBACK_SERIAL_USART3)
           if (huart3.gState == HAL_UART_STATE_READY) {
-            feedbackPrepare(&Feedback_R, (uint16_t)sideboard_leds_R);
+            feedbackPrepare(&Feedback_R, 0);
             HAL_UART_Transmit_DMA(&huart3, (uint8_t *)&Feedback_R, sizeof(Feedback_R));
           }
         #endif
       }
     #endif
-
-    // ####### POWEROFF BY POWER-BUTTON #######
-    poweroffPressCheck();
 
     // ####### BEEP AND EMERGENCY POWEROFF #######
     if (TEMP_POWEROFF_ENABLE && board_temp_deg_c >= TEMP_POWEROFF && speedAvgAbs < 20){  // poweroff before mainboard burns OR low bat 3
@@ -1055,7 +715,7 @@ int main(void) {
       beepCount(2, 24, 1);
     } else if (timeoutFlgSerial) {                                                                    // 3 beeps (low pitch): Serial timeout
       beepCount(3, 24, 1);
-    } else if (timeoutFlgGen) {                                                                       // 4 beeps (low pitch): General timeout (PPM, PWM, Nunchuk)
+    } else if (timeoutFlgGen) {                                                                       // 4 beeps (low pitch): General timeout
       beepCount(4, 24, 1);
     } else if (TEMP_WARNING_ENABLE && board_temp_deg_c >= TEMP_WARNING) {                             // 5 beeps (low pitch): Mainboard temperature warning
       beepCount(5, 24, 1);
@@ -1070,30 +730,6 @@ int main(void) {
       beepCount(0, 0, 0);
       backwardDrive = 0;
     }
-
-
-    #ifndef DISABLE_INACTIVITY_TIMEOUT
-    inactivity_timeout_counter++;
-
-    // ####### INACTIVITY TIMEOUT #######
-    if (abs(cmdL) > 50 || abs(cmdR) > 50) {
-      inactivity_timeout_counter = 0;
-    }
-
-    #if defined(CRUISE_CONTROL_SUPPORT) || defined(STANDSTILL_HOLD_ENABLE)
-      if ((abs(rtP_Left.n_cruiseMotTgt)  > 50 && rtP_Left.b_cruiseCtrlEna) || 
-          (abs(rtP_Right.n_cruiseMotTgt) > 50 && rtP_Right.b_cruiseCtrlEna)) {
-        inactivity_timeout_counter = 0;
-      }
-    #endif
-
-    if (inactivity_timeout_counter > (INACTIVITY_TIMEOUT * 60 * 1000) / (DELAY_IN_MAIN_LOOP + 1)) {  // rest of main loop needs maybe 1ms
-      #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-        printf("Powering off, wheels were inactive for too long\r\n");
-      #endif
-      poweroff(POWEROFF_REASON_INACTIVITY);
-    }
-    #endif
 
 
     /* FOC duration diagnostic: maximum over a 1 s window */

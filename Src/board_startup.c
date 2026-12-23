@@ -221,9 +221,6 @@ int board_startup_power_verify(void) {
 }
 
 void board_startup_power_hold(void) {
-#ifndef DISABLE_BUTTON
-  HAL_GPIO_WritePin(OFF_PORT, OFF_PIN, GPIO_PIN_SET);
-#endif
 }
 
 extern uint8_t enable;   /* motor enable, defined in bldc.c */

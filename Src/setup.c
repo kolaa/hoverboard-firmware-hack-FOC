@@ -43,7 +43,6 @@ TIM_HandleTypeDef htim_right;
 TIM_HandleTypeDef htim_left;
 ADC_HandleTypeDef hadc1;
 ADC_HandleTypeDef hadc2;
-I2C_HandleTypeDef hi2c2;
 UART_HandleTypeDef huart2;
 UART_HandleTypeDef huart3;
 
@@ -54,7 +53,7 @@ DMA_HandleTypeDef hdma_usart3_tx;
 volatile adc_buf_t adc_buffer;
 
 
-#if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2)
+#if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART2)
  /* USART2 init function */
  void UART2_Init(void)
 {
@@ -80,7 +79,7 @@ volatile adc_buf_t adc_buffer;
 }
 #endif
 
-#if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(FEEDBACK_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+#if defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(FEEDBACK_SERIAL_USART3)
 /* USART3 init function */
 void UART3_Init(void)
 {
@@ -107,8 +106,8 @@ void UART3_Init(void)
 }
 #endif
 
-#if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART2) || defined(SIDEBOARD_SERIAL_USART2) || \
-    defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(FEEDBACK_SERIAL_USART3) || defined(SIDEBOARD_SERIAL_USART3)
+#if defined(DEBUG_SERIAL_USART2) || defined(CONTROL_SERIAL_USART2) || defined(FEEDBACK_SERIAL_USART2) || \
+    defined(DEBUG_SERIAL_USART3) || defined(CONTROL_SERIAL_USART3) || defined(FEEDBACK_SERIAL_USART3)
 void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
 {
   GPIO_InitTypeDef GPIO_InitStruct = {0};
@@ -278,84 +277,6 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
 } 
 #endif
 
-DMA_HandleTypeDef hdma_i2c2_rx;
-DMA_HandleTypeDef hdma_i2c2_tx;
-
-void I2C_Init(void)
-{
-  /* Initialise I2C2 GPIO pins
-  *  I2C2 GPIO Configuration
-  *  PB10     ------> I2C2_SCL
-  *  PB11     ------> I2C2_SDA
-  */
-  GPIO_InitTypeDef GPIO_InitStruct;
-  __HAL_RCC_GPIOB_CLK_ENABLE();
-  GPIO_InitStruct.Pin = GPIO_PIN_10|GPIO_PIN_11;
-  GPIO_InitStruct.Mode = GPIO_MODE_AF_OD;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
-  /* Initialise I2C peripheral */
-  __HAL_RCC_I2C2_CLK_ENABLE();
-  hi2c2.Instance = I2C2;
-  hi2c2.Init.ClockSpeed = 200000;
-  hi2c2.Init.DutyCycle = I2C_DUTYCYCLE_2;
-  hi2c2.Init.OwnAddress1 = 0;
-  hi2c2.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
-  hi2c2.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
-  hi2c2.Init.OwnAddress2 = 0;
-  hi2c2.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
-  hi2c2.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
-  __HAL_RCC_I2C2_FORCE_RESET();
-  __HAL_RCC_I2C2_RELEASE_RESET();
-  HAL_I2C_Init(&hi2c2);
-
-  /* Peripheral DMA init*/
-/*  __HAL_RCC_DMA1_CLK_ENABLE();
-*/  
-  /* DMA1_Channel4_IRQn interrupt configuration */
-/*  HAL_NVIC_SetPriority(DMA1_Channel4_IRQn, 1, 4);
-  HAL_NVIC_EnableIRQ(DMA1_Channel4_IRQn);
-*/
-  /* DMA1_Channel5_IRQn interrupt configuration */
-/*  HAL_NVIC_SetPriority(DMA1_Channel5_IRQn, 1, 3);
-  HAL_NVIC_EnableIRQ(DMA1_Channel5_IRQn);
-*/
-
-/*  hdma_i2c2_rx.Instance = DMA1_Channel5;
-  hdma_i2c2_rx.Init.Direction = DMA_PERIPH_TO_MEMORY;
-  hdma_i2c2_rx.Init.PeriphInc = DMA_PINC_DISABLE;
-  hdma_i2c2_rx.Init.MemInc = DMA_MINC_ENABLE;
-  hdma_i2c2_rx.Init.PeriphDataAlignment = DMA_PDATAALIGN_BYTE;
-  hdma_i2c2_rx.Init.MemDataAlignment = DMA_MDATAALIGN_BYTE;
-  hdma_i2c2_rx.Init.Mode = DMA_NORMAL;
-  hdma_i2c2_rx.Init.Priority = DMA_PRIORITY_MEDIUM;
-  HAL_DMA_Init(&hdma_i2c2_rx);
-
-  __HAL_LINKDMA(&hi2c2,hdmarx,hdma_i2c2_rx);
-*/
-
-/*  hdma_i2c2_tx.Instance = DMA1_Channel4;
-  hdma_i2c2_tx.Init.Direction = DMA_MEMORY_TO_PERIPH;
-  hdma_i2c2_tx.Init.PeriphInc = DMA_PINC_DISABLE;
-  hdma_i2c2_tx.Init.MemInc = DMA_MINC_ENABLE;
-  hdma_i2c2_tx.Init.PeriphDataAlignment = DMA_PDATAALIGN_BYTE;
-  hdma_i2c2_tx.Init.MemDataAlignment = DMA_MDATAALIGN_BYTE;
-  hdma_i2c2_tx.Init.Mode = DMA_NORMAL;
-  hdma_i2c2_tx.Init.Priority = DMA_PRIORITY_MEDIUM;
-  HAL_DMA_Init(&hdma_i2c2_tx);
-
-  __HAL_LINKDMA(&hi2c2,hdmatx,hdma_i2c2_tx);
-*/
-  /* Peripheral interrupt init */
-/*  HAL_NVIC_SetPriority(I2C2_EV_IRQn, 1, 0);
-  HAL_NVIC_EnableIRQ(I2C2_EV_IRQn);
-  HAL_NVIC_SetPriority(I2C2_ER_IRQn, 1, 0);
-  HAL_NVIC_EnableIRQ(I2C2_ER_IRQn);
-*/
-}
-
 void MX_GPIO_Init(void) {
   GPIO_InitTypeDef GPIO_InitStruct;
 
@@ -390,21 +311,7 @@ void MX_GPIO_Init(void) {
   GPIO_InitStruct.Pin = CHARGER_PIN;
   HAL_GPIO_Init(CHARGER_PORT, &GPIO_InitStruct);
 
-  #if defined(SUPPORT_BUTTONS_LEFT) || defined(SUPPORT_BUTTONS_RIGHT)
-  GPIO_InitStruct.Pin = BUTTON1_PIN;
-  HAL_GPIO_Init(BUTTON1_PORT, &GPIO_InitStruct);
-  GPIO_InitStruct.Pin = BUTTON2_PIN;
-  HAL_GPIO_Init(BUTTON2_PORT, &GPIO_InitStruct);
-  #endif
-  
-
   GPIO_InitStruct.Pull = GPIO_NOPULL;
-
-  #ifndef DISABLE_BUTTON
-  GPIO_InitStruct.Pin = BUTTON_PIN;
-  HAL_GPIO_Init(BUTTON_PORT, &GPIO_InitStruct);
-  #endif
-
 
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
 
@@ -413,12 +320,6 @@ void MX_GPIO_Init(void) {
 
   GPIO_InitStruct.Pin = BUZZER_PIN;
   HAL_GPIO_Init(BUZZER_PORT, &GPIO_InitStruct);
-
-  #ifndef DISABLE_BUTTON
-  GPIO_InitStruct.Pin = OFF_PIN;
-  HAL_GPIO_Init(OFF_PORT, &GPIO_InitStruct);
-  #endif
-
 
   GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
 
@@ -444,12 +345,10 @@ void MX_GPIO_Init(void) {
   HAL_GPIO_Init(DCLINK_PORT, &GPIO_InitStruct);
 
   //Analog in
-  #if !defined(SUPPORT_BUTTONS_LEFT)
   GPIO_InitStruct.Pin = GPIO_PIN_3;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
   GPIO_InitStruct.Pin = GPIO_PIN_2;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-  #endif
 }
 
 /* Bridge pins are switched to their alternate function only after the timer

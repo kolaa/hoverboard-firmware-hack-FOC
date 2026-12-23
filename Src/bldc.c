@@ -189,13 +189,7 @@ void DMA1_Channel1_IRQHandler(void) {
   poi.armValid        = (enable && !controlTimeoutLatched && !mainLoopStale &&
                          !commandStale && !buttonInhibit &&
                          board_safety_allow_enable(1)) ? 1 : 0;
-  #ifdef VARIANT_TRANSPOTTER
-  /* Analog control has no neutral stick position: a fresh valid frame is the
-   * neutral equivalent required before the first enable. */
-  poi.neutralFresh    = (timeoutFlgGen == 0) ? 1 : 0;
-  #else
   poi.neutralFresh    = (consecutiveNeutralFrames > 0) ? 1 : 0;
-  #endif
   poi.inputsValid     = (!timeoutFlgADC && !timeoutFlgSerial && !timeoutFlgGen &&
                          !mainLoopStale && !commandStale && !buttonInhibit) ? 1 : 0;
   poi.noFault         = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 0 : 1;

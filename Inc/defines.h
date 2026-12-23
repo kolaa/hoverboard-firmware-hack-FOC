@@ -176,67 +176,11 @@
 //#define SWITCH_PORT GPIOA
 
 #if BOARD_VARIANT == 0
-#define OFF_PIN GPIO_PIN_5
-#define OFF_PORT GPIOA
-#elif BOARD_VARIANT == 1
-#define OFF_PIN GPIO_PIN_15
-#define OFF_PORT GPIOC
-#endif
-
-#if BOARD_VARIANT == 0
-#define BUTTON_PIN GPIO_PIN_1
-#define BUTTON_PORT GPIOA
-#elif BOARD_VARIANT == 1
-#define BUTTON_PIN GPIO_PIN_9
-#define BUTTON_PORT GPIOB
-#endif
-
-// DISABLE_BUTTON: the power button input and the power latch output are not used
-#ifdef DISABLE_BUTTON
-#undef BUTTON_PIN
-#undef BUTTON_PORT
-#undef OFF_PIN
-#undef OFF_PORT
-#endif
-
-#if BOARD_VARIANT == 0
 #define CHARGER_PIN GPIO_PIN_12
 #define CHARGER_PORT GPIOA
 #elif BOARD_VARIANT == 1
 #define CHARGER_PIN GPIO_PIN_11
 #define CHARGER_PORT GPIOA
-#endif
-
-#if defined(CONTROL_PPM_LEFT)
-#define PPM_PIN             GPIO_PIN_3
-#define PPM_PORT            GPIOA
-#elif defined(CONTROL_PPM_RIGHT)
-#define PPM_PIN             GPIO_PIN_11
-#define PPM_PORT            GPIOB
-#endif
-
-#if defined(CONTROL_PWM_LEFT)
-#define PWM_PIN_CH1         GPIO_PIN_2
-#define PWM_PORT_CH1        GPIOA
-#define PWM_PIN_CH2         GPIO_PIN_3
-#define PWM_PORT_CH2        GPIOA
-#elif defined(CONTROL_PWM_RIGHT)
-#define PWM_PIN_CH1         GPIO_PIN_10
-#define PWM_PORT_CH1        GPIOB
-#define PWM_PIN_CH2         GPIO_PIN_11
-#define PWM_PORT_CH2        GPIOB
-#endif
-
-#if defined(SUPPORT_BUTTONS_LEFT)
-#define BUTTON1_PIN         GPIO_PIN_2
-#define BUTTON1_PORT        GPIOA
-#define BUTTON2_PIN         GPIO_PIN_3
-#define BUTTON2_PORT        GPIOA
-#elif defined(SUPPORT_BUTTONS_RIGHT)
-#define BUTTON1_PIN         GPIO_PIN_10
-#define BUTTON1_PORT        GPIOB
-#define BUTTON2_PIN         GPIO_PIN_11
-#define BUTTON2_PORT        GPIOB
 #endif
 
 #define DELAY_TIM_FREQUENCY_US 1000000
@@ -282,39 +226,6 @@ typedef struct {
   uint16_t temp;
   uint16_t l_rx2;
 } adc_buf_t;
-
-typedef enum {
-  NUNCHUK_CONNECTING,
-  NUNCHUK_DISCONNECTED,
-  NUNCHUK_RECONNECTING,
-  NUNCHUK_CONNECTED
-} nunchuk_state;
-
-// Define I2C, Nunchuk, PPM, PWM functions
-void I2C_Init(void);
-nunchuk_state Nunchuk_Read(void);
-void PPM_Init(void);
-void PPM_ISR_Callback(void);
-void PPM_GetSnapshot(uint16_t *snapshot);
-void PWM_Init(void);
-void PWM_ISR_CH1_Callback(void);
-void PWM_ISR_CH2_Callback(void);
-
-// Sideboard definitions
-#define LED1_SET            (0x01)
-#define LED2_SET            (0x02)
-#define LED3_SET            (0x04)
-#define LED4_SET            (0x08)
-#define LED5_SET            (0x10)
-#define SENSOR1_SET         (0x01)
-#define SENSOR2_SET         (0x02)
-#define SENSOR_MPU          (0x04)
-
-// RC iBUS switch definitions. Flysky FS-i6S has [SWA, SWB, SWC, SWD] = [2, 3, 3, 2] positions switch
-#define SWA_SET             (0x0100)   //  0000 0001 0000 0000
-#define SWB_SET             (0x0600)   //  0000 0110 0000 0000
-#define SWC_SET             (0x1800)   //  0001 1000 0000 0000
-#define SWD_SET             (0x2000)   //  0010 0000 0000 0000
 
 #endif // DEFINES_H
 

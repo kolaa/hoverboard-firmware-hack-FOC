@@ -70,10 +70,6 @@
 #define STARTUP_DELAY_MS        500
 // ######################## END OF TEMPERATURE ###############################
 
-// ############################### POWER BUTTON ###############################
-#define DISABLE_BUTTON
-// ######################## END OF POWER BUTTON ###############################
-
 // ############################### ODOMETRY ######################################
 #define ENABLE_ODOMETRY
 // ########################### END OF ODOMETRY ###################################
@@ -106,8 +102,6 @@
 // ########################### END OF MOTOR CONTROL ########################
 
 // ############################## DEFAULT SETTINGS ############################
-#define INACTIVITY_TIMEOUT        8
-#define DISABLE_INACTIVITY_TIMEOUT
 #define CONTROL_TIMEOUT_MS        300
 #define BEEPS_BACKWARD            1
 #define ADC_MARGIN                100
@@ -126,8 +120,30 @@
 
 // ############################ VARIANT_USART SETTINGS ############################
 #define REQUIRE_EXPLICIT_ARM
-#define CONTROL_SERIAL_USART2  0
-#define FEEDBACK_SERIAL_USART2
+
+// Control UART: choose exactly one of the two sensor-board cables.
+// Uncomment CONTROL_SERIAL_USART3 to move control to the right cable (PB10/PB11).
+// #define CONTROL_SERIAL_USART3 0
+#if !defined(CONTROL_SERIAL_USART2) && !defined(CONTROL_SERIAL_USART3)
+  #define CONTROL_SERIAL_USART2 0
+#endif
+
+// Feedback UART(s): optional, independent from the control UART.
+// By default feedback is sent on the same UART as control.
+// #define FEEDBACK_SERIAL_USART2
+// #define FEEDBACK_SERIAL_USART3
+#if !defined(FEEDBACK_SERIAL_USART2) && !defined(FEEDBACK_SERIAL_USART3)
+  #if defined(CONTROL_SERIAL_USART2)
+    #define FEEDBACK_SERIAL_USART2
+  #else
+    #define FEEDBACK_SERIAL_USART3
+  #endif
+#endif
+
+// Debug UART: must not share a UART with control or feedback.
+// #define DEBUG_SERIAL_USART2
+// #define DEBUG_SERIAL_USART3
+
 #define PRI_INPUT1             3, -1000, 0, 1000, 0
 #define PRI_INPUT2             3, -1000, 0, 1000, 0
 #define FLASH_WRITE_KEY        0x1002
@@ -144,6 +160,10 @@
   #define USART2_BAUD           115200
 #endif
 #define USART2_WORDLENGTH       UART_WORDLENGTH_8B
+#ifndef USART3_BAUD
+  #define USART3_BAUD           115200
+#endif
+#define USART3_WORDLENGTH       UART_WORDLENGTH_8B
 // ########################### UART SETTINGS ############################
 
 // ############################### APPLY DEFAULT SETTINGS ###############################
@@ -161,5 +181,43 @@
 #endif
 #define INPUTS_NR               1
 // ########################### END OF APPLY DEFAULT SETTING ############################
+
+// ############################### VALIDATE SETTINGS ###############################
+#if defined(CONTROL_SERIAL_USART2) && defined(CONTROL_SERIAL_USART3)
+  #error "CONTROL_SERIAL_USART2 and CONTROL_SERIAL_USART3 cannot be used together, choose one."
+#endif
+
+#if !defined(CONTROL_SERIAL_USART2) && !defined(CONTROL_SERIAL_USART3)
+  #error "Define CONTROL_SERIAL_USART2 or CONTROL_SERIAL_USART3 for the control UART."
+#endif
+
+#if defined(CONTROL_SERIAL_USART2) && (CONTROL_SERIAL_USART2 != 0)
+  #error "CONTROL_SERIAL_USART2 must be 0 in this single-input build."
+#endif
+
+#if defined(CONTROL_SERIAL_USART3) && (CONTROL_SERIAL_USART3 != 0)
+  #error "CONTROL_SERIAL_USART3 must be 0 in this single-input build."
+#endif
+
+#if defined(DEBUG_SERIAL_USART2) && defined(CONTROL_SERIAL_USART2)
+  #error "DEBUG_SERIAL_USART2 conflicts with CONTROL_SERIAL_USART2. Choose another UART for debug."
+#endif
+
+#if defined(DEBUG_SERIAL_USART3) && defined(CONTROL_SERIAL_USART3)
+  #error "DEBUG_SERIAL_USART3 conflicts with CONTROL_SERIAL_USART3. Choose another UART for debug."
+#endif
+
+#if defined(DEBUG_SERIAL_USART2) && defined(FEEDBACK_SERIAL_USART2)
+  #error "DEBUG_SERIAL_USART2 conflicts with FEEDBACK_SERIAL_USART2, choose one."
+#endif
+
+#if defined(DEBUG_SERIAL_USART3) && defined(FEEDBACK_SERIAL_USART3)
+  #error "DEBUG_SERIAL_USART3 conflicts with FEEDBACK_SERIAL_USART3, choose one."
+#endif
+
+#if defined(DEBUG_SERIAL_USART2) && defined(DEBUG_SERIAL_USART3)
+  #error "DEBUG_SERIAL_USART2 and DEBUG_SERIAL_USART3 cannot be used together, choose one."
+#endif
+// ############################# END OF VALIDATE SETTINGS ############################
 
 #endif
