@@ -8,13 +8,16 @@ This repository implements Field Oriented Control (FOC) for stock hoverboards. C
  - smooth torque output and improved motor efficiency. Thus, lower energy consumption
  - field weakening to increase maximum speed range
 
+> **Fork scope:** this branch maintains only the `VARIANT_USART` firmware path for the STM32F103RC board (`BOARD_PROFILE_USART_ST_RC`) used with the ROS 2 `hoverboard_driver`. Legacy variants, LCD, legacy EEPROM, sideboards and PPM/PWM/Nunchuk/ADC inputs were removed. The Keil MDK-ARM project is kept in sync with the remaining sources.
+
 Table of Contents
 =======================
 
 * **Wiki:** please check the wiki pages for [Getting Started](https://github.com/EFeru/hoverboard-firmware-hack-FOC/wiki#getting-started) and for [Troubleshooting](https://github.com/EFeru/hoverboard-firmware-hack-FOC/wiki#troubleshooting)
 * [Hardware](#hardware)
+* [Build and Configuration](#build-and-configuration)
 * [FOC Firmware](#foc-firmware)
-* [Example Variants](#example-variants)
+* [Supported Variants](#supported-variants)
 * [Projects and Links](#projects-and-links)
 * [Contributions](#contributions)
 
@@ -43,13 +46,36 @@ Table of Contents
  
 ![mainboard_pinout](/docs/pictures/mainboard_pinout.png)
 
-The original Hardware supports two 4-pin cables that originally were connected to the two sideboards. They break out GND, 12/15V and USART2&3 of the Hoverboard mainboard. Both USART2&3 support UART, PWM, PPM, and iBUS input. Additionally, the USART2 can be used as 12bit ADC, while USART3 can be used for I2C. Note that while USART3 (right sideboard cable) is 5V tolerant, USART2 (left sideboard cable) is **not** 5V tolerant.
+The original Hardware supports two 4-pin cables that originally were connected to the two sideboards. They break out GND, 12/15V and USART2&3 of the Hoverboard mainboard. Both USART2 and USART3 can be used as UART control/feedback interfaces; USART2 is the default and USART3 can be selected in `Inc/config.h`. Other input functions available in the original hardware (PWM, PPM, iBUS, ADC, I2C) are not supported by this firmware. Note that while USART3 (right sideboard cable) is 5V tolerant, USART2 (left sideboard cable) is **not** 5V tolerant.
 
-Typically, the mainboard brain is an [STM32F103RCT6](/docs/literature/[10]_STM32F103xC_datasheet.pdf), however some mainboards feature a [GD32F103RCT6](/docs/literature/[11]_GD32F103xx-Datasheet-Rev-2.7.pdf) which is also supported by this firmware.
+Typically, the mainboard brain is an [STM32F103RCT6](/docs/literature/[10]_STM32F103xC_datasheet.pdf). The current build profile is `USART_ST_RC` for STM32F103RC boards.
 
 For the reverse-engineered schematics of the mainboard, see [20150722_hoverboard_sch.pdf](/docs/20150722_hoverboard_sch.pdf)
 
  
+---
+## Build and Configuration
+
+### PlatformIO
+- `pio run` builds the default `VARIANT_USART` environment.
+- `pio run -e USART_ST_RC` builds the diagnostic image (`BOARD_DIAGNOSTIC_IMAGE=1`); propulsion remains inhibited.
+
+### Keil MDK-ARM
+- Project: `MDK-ARM/mainboard-hack.uvprojx`.
+- Targets: `VARIANT_USART` and `USART_ST_RC`.
+- Compile defines match PlatformIO: `USE_HAL_DRIVER, STM32F103xE, VARIANT_USART, BOARD_PROFILE_USART_ST_RC` (plus `BOARD_DIAGNOSTIC_IMAGE=1` for `USART_ST_RC`).
+
+### UART selection (`Inc/config.h`)
+- Control UART: `CONTROL_SERIAL_USART2 0` is the default. To move control to the right cable (USART3, PB10/PB11), uncomment `#define CONTROL_SERIAL_USART3 0`; the USART2 control default is then disabled automatically.
+- Feedback defaults to the same UART as control. Override it with `FEEDBACK_SERIAL_USART2` and/or `FEEDBACK_SERIAL_USART3`.
+- Debug output can be enabled with `DEBUG_SERIAL_USART2` or `DEBUG_SERIAL_USART3`. It must not share a UART with control or feedback.
+- Compile-time checks in `Inc/config.h` reject: both control UARTs, no control UART, control priority other than `0`, debug/control conflicts, debug/feedback conflicts, and both debug UARTs enabled together.
+- UART speed is configurable with `USART2_BAUD` / `USART3_BAUD` (default `115200`, 8N1).
+
+### Safety and configuration storage
+- `REQUIRE_EXPLICIT_ARM`: motors can run only after an explicit ARM command on the control UART and a confirmed neutral command.
+- Motor limits and input calibration are loaded from new-format configuration snapshots (`Src/config_store.c`, `Src/config_snapshot.c`). The legacy EEPROM emulation path is removed.
+
 ---
 ## FOC Firmware
  
@@ -63,16 +89,15 @@ In this firmware 3 control types are available, it can be set in config.h file v
 
 #### Comparison between different control methods
 
-|Control method| Complexity | Efficiency | Smoothness | Field Weakening | Freewheeling | Standstill hold |
-|--|--|--|--|--|--|--|
-|Commutation| - | - | ++ | n.a. | n.a. | + |
-|Sinusoidal| + | ++ | ++ | +++ | n.a. | + |
-|FOC VOLTAGE| ++ | +++ | ++ | ++ | n.a. | +<sup>(2)</sup> |
-|FOC SPEED| +++ | +++ | + | ++ | n.a. | +++ |
-|FOC TORQUE| +++ | +++ | +++ | ++ | +++<sup>(1)</sup> | n.a<sup>(2)</sup> |
+|Control method| Complexity | Efficiency | Smoothness | Field Weakening |
+|--|--|--|--|--|
+|Commutation| - | - | ++ | n.a. |
+|Sinusoidal| + | ++ | ++ | +++ |
+|FOC VOLTAGE| ++ | +++ | ++ | ++ |
+|FOC SPEED| +++ | +++ | + | ++ |
+|FOC TORQUE| +++ | +++ | +++ | ++ |
 
-<sup>(1)</sup> By enabling `ELECTRIC_BRAKE_ENABLE` in `config.h`, the freewheeling amount can be adjusted using the `ELECTRIC_BRAKE_MAX` parameter.<br/>
-<sup>(2)</sup> The standstill hold functionality can be forced by enabling `STANDSTILL_HOLD_ENABLE` in `config.h`. 
+> The optional `ELECTRIC_BRAKE_ENABLE` and `STANDSTILL_HOLD_ENABLE` switches from upstream are not part of this cleaned firmware.
 
 In all FOC control modes, the controller features maximum motor speed and maximum motor current protection. This brings great advantages to fulfil the needs of many robotic applications while maintaining safe operation.
 
@@ -103,18 +128,12 @@ To explore the controller without a Matlab/Simulink installation click on the li
 [https://eferu.github.io/bldc-motor-control-FOC/](https://eferu.github.io/bldc-motor-control-FOC/)
 
 ---
-## Example Variants
+## Supported Variants
 
-- **VARIANT_ADC**: The motors are controlled by two potentiometers connected to the Left sensor cable (long wired)
-- **VARIANT_USART**: The motors are controlled via serial protocol (e.g. on USART3 right sensor cable, the short wired cable). The commands can be sent from an Arduino. Check out the [hoverserial.ino](/Arduino/hoverserial) as an example sketch.
-- **VARIANT_NUNCHUK**: Wii Nunchuk offers one hand control for throttle, braking and steering. This was one of the first input device used for electric armchairs or bottle crates.
-- **VARIANT_PPM**: RC remote control with PPM Sum signal.
-- **VARIANT_PWM**: RC remote control with PWM signal.
-- **VARIANT_IBUS**: RC remote control with Flysky iBUS protocol connected to the Left sensor cable.
-- **VARIANT_HOVERCAR**: The motors are controlled by two pedals brake and throttle. Reverse is engaged by double tapping on the brake pedal at standstill. See [HOVERCAR wiki](https://github.com/EFeru/hoverboard-firmware-hack-FOC/wiki/Variant-HOVERCAR).
-- **VARIANT_HOVERBOARD**: The mainboard reads the two sideboards data. The sideboards need to be flashed with the hacked version. The balancing controller is **not** yet implemented.
-- **VARIANT_TRANSPOTTER**: This is for transpotter build, which is a hoverboard based transportation system. For more details on how to build it check [here](https://github.com/NiklasFauth/hoverboard-firmware-hack/wiki/Build-Instruction:-TranspOtter) and [here](https://hackaday.io/project/161891-transpotter-ng).
-- **VARIANT_SKATEBOARD**: This is for skateboard build, controlled using an RC remote with PWM signal connected to the right sensor cable.
+- **VARIANT_USART**: serial control and feedback over USART2 or USART3 with explicit ARM (`REQUIRE_EXPLICIT_ARM`), new-format configuration snapshots and diagnostics frames. This is the only supported firmware variant.
+- **USART_ST_RC**: diagnostic build profile of `VARIANT_USART` (`BOARD_DIAGNOSTIC_IMAGE=1`); the power stage stays inhibited until hardware acceptance is complete.
+
+Legacy variants (`VARIANT_ADC`, `VARIANT_NUNCHUK`, `VARIANT_PPM`, `VARIANT_PWM`, `VARIANT_IBUS`, `VARIANT_HOVERCAR`, `VARIANT_HOVERBOARD`, `VARIANT_TRANSPOTTER`, `VARIANT_SKATEBOARD`), their inputs, LCD, sideboards and the legacy EEPROM path are no longer part of this firmware.
 
 Of course the firmware can be further customized for other needs or projects.
 
