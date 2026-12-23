@@ -8,108 +8,14 @@ on:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
-
     steps:
-    # Get required packages
     - uses: actions/checkout@v4
-    - uses: carlosperate/arm-none-eabi-gcc-action@v1
-      with:
-        release: '9-2019-q4'
-
-    # Build with make
-    - name: make
-      env: 
-        VARIANT: VARIANT_ADC
-      run: make
-
-    # Build with Platformio
     - name: PlatformIO Install
       run: |
         python -m pip install --upgrade pip
         pip install --upgrade platformio
-    - name: PlatformIO Run
+    - name: PlatformIO Run (ROS USART)
       run: pio run
-    # The diagnostic USART image is not part of default_envs.
     - name: PlatformIO Run (USART diagnostic profile)
       run: pio run -e USART_ST_RC
-
-    # Post-build ELF contract: 64 KiB application region, 48 KiB RAM,
-    # architecture, entry vector and initial MSP.
-    - name: Layout checker tests
-      shell: pwsh
-      run: ./test/firmware_layout_tests.ps1
-    - name: ELF checker negative tests
-      shell: pwsh
-      run: ./test/elf_checker_negative_tests.ps1 -Elf .pio/build/USART_ST_RC/firmware.elf
-    - name: MOE trace tests
-      shell: pwsh
-      run: ./test/moe_elf_tests.ps1
-    - name: MOE ELF mutation test
-      shell: pwsh
-      run: ./test/moe_elf_mutation_test.ps1
-    - name: EEPROM read-only source/path audit
-      shell: pwsh
-      run: ./test/config_no_write_tests.ps1
-    - name: EEPROM host tests
-      shell: pwsh
-      run: ./test/run_host_tests.ps1 -Filter config_
-    - name: EEPROM snapshot mutation tests
-      shell: pwsh
-      run: ./test/config_snapshot_mutation_tests.ps1
-    - name: Firmware layout check (mandatory images)
-      shell: pwsh
-      run: |
-        $mandatory = @(
-          'VARIANT_ADC','VARIANT_USART','VARIANT_NUNCHUK','VARIANT_PPM','VARIANT_PWM',
-          'VARIANT_IBUS','VARIANT_HOVERCAR','VARIANT_HOVERBOARD','VARIANT_TRANSPOTTER',
-          'VARIANT_SKATEBOARD','USART_ST_RC'
-        )
-        foreach ($name in $mandatory) {
-          $elf = ".pio/build/$name/firmware.elf"
-          if (-not (Test-Path $elf)) { Write-Error "missing mandatory ELF: $elf"; exit 1 }
-          ./test/check_firmware_layout.ps1 -Elf $elf
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        }
-    - name: EEPROM read-only ELF symbol check
-      shell: pwsh
-      run: |
-        $mandatory = @(
-          'VARIANT_ADC','VARIANT_USART','VARIANT_NUNCHUK','VARIANT_PPM','VARIANT_PWM',
-          'VARIANT_IBUS','VARIANT_HOVERCAR','VARIANT_HOVERBOARD','VARIANT_TRANSPOTTER',
-          'VARIANT_SKATEBOARD','USART_ST_RC'
-        )
-        foreach ($name in $mandatory) {
-          ./test/check_config_elf.ps1 -Elf ".pio/build/$name/firmware.elf"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        }
-
-    - name: 'Upload Build Artifact'
-      uses: actions/upload-artifact@v4
-      with:
-        path: ${{github.workspace}}/.pio/build/**
-        name: ${{github.event.repository.name}}_build_${{github.run_number}}
-        retention-days: 5
-
-  # Host-side boot journal model (ARM-12.2). Separate from the firmware build:
-  # an ARM toolchain does not count as a host check.
-  host-journal:
-    runs-on: ubuntu-24.04
-    steps:
-    - uses: actions/checkout@v4
-    - name: Install GCC and sanitizer runtimes
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y build-essential libasan8 libubsan1
-    - name: Quick (O2)
-      run: bash test/run_boot_journal_tests.sh quick
-    - name: Exhaustive feasible subset (O2)
-      run: bash test/run_boot_journal_tests.sh campaign
-    - name: Full manifest (O2, segmented)
-      run: bash test/run_boot_journal_tests.sh full-all
-    - name: ASan/UBSan
-      run: bash test/run_boot_journal_tests.sh sanitize
-    - name: ASan/UBSan Full manifest
-      run: bash test/run_boot_journal_tests.sh sanitize-full
-

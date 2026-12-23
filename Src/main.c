@@ -29,7 +29,6 @@
 #include "util.h"
 #include "BLDC_controller.h"      /* BLDC's header file */
 #include "rtwtypes.h"
-#include "comms.h"
 #include "control_safety.h"
 #include "crc16.h"
 #include "board_profile.h"
@@ -37,11 +36,6 @@
 #include "board_startup.h"
 #include "config_store.h"
 #include "power_output_runtime.h"
-#include "transpotter_control.h"
-
-#if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)
-#include "hd44780.h"
-#endif
 
 HAL_StatusTypeDef SystemClock_Config(void);
 static HAL_StatusTypeDef MX_IWDG_Init(void);
@@ -84,8 +78,8 @@ extern InputStruct input2[];            // input structure
 
 extern int16_t speedAvg;                // Average measured speed
 extern int16_t speedAvgAbs;             // Average measured speed in absolute
-extern volatile uint32_t timeoutCntGen; // Timeout counter for the General timeout (PPM, PWM, Nunchuk)
-extern volatile uint8_t  timeoutFlgGen; // Timeout Flag for the General timeout (PPM, PWM, Nunchuk)
+volatile uint32_t timeoutCntGen; // Timeout counter for the General timeout (unused in ROS USART)
+volatile uint8_t  timeoutFlgGen = 0; // Timeout Flag for the General timeout (unused in ROS USART)
 extern uint8_t timeoutFlgADC;           // Timeout Flag for for ADC Protection: 0 = OK, 1 = Problem detected (line disconnected or wrong ADC data)
 extern uint8_t timeoutFlgSerial;        // Timeout Flag for Rx Serial command: 0 = OK, 1 = Problem detected (line disconnected or wrong Rx data)
 
@@ -374,7 +368,6 @@ static uint32_t    diagLastTick = 0;         // 2 Hz diagnostics period
 #ifndef DISABLE_INACTIVITY_TIMEOUT
 static uint32_t    inactivity_timeout_counter;
 #endif
-static MultipleTap MultipleTapBrake;    // define multiple tap functionality for the Brake pedal
 
 static uint16_t rate = RATE; // Adjustable rate to support multiple drive modes on startup
 
@@ -1070,7 +1063,7 @@ int main(void) {
       beepCount(0, 10, 6);
     } else if (BAT_LVL2_ENABLE && batVoltage < BAT_LVL2) {                                            // 1 beep slow (medium pitch): Low bat 2
       beepCount(0, 10, 30);
-    } else if (BEEPS_BACKWARD && (((cmdR < -50 || cmdL < -50) && speedAvg < 0) || MultipleTapBrake.b_multipleTap)) { // 1 beep fast (high pitch): Backward spinning motors
+    } else if (BEEPS_BACKWARD && (((cmdR < -50 || cmdL < -50) && speedAvg < 0))) { // 1 beep fast (high pitch): Backward spinning motors
       beepCount(0, 5, 1);
       backwardDrive = 1;
     } else if (HAL_GetTick() >= armingBeepDeadline) {  // do not beep (unless the arming beep is still playing)

@@ -35,11 +35,6 @@
 #include "crc16.h"
 #include "BLDC_controller.h"
 #include "rtwtypes.h"
-#include "comms.h"
-
-#if defined(DEBUG_I2C_LCD) || defined(SUPPORT_LCD)
-#include "hd44780.h"
-#endif
 
 /* =========================== Variable Definitions =========================== */
 
@@ -205,8 +200,7 @@ static int16_t INPUT_MIN;             // [-] Input target minimum limitation
 
 
 #if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
-  static uint8_t  cur_spd_valid  = 0;
-  static uint8_t  inp_cal_valid  = 0;
+  /* Calibration/limit persistence flags are unused in the ROS USART build. */
 #endif
 
 #if defined(CONTROL_ADC)
@@ -2155,40 +2149,11 @@ void sideboardSensors(uint8_t sensors) {
 
 
 
-/* =========================== Poweroff Functions =========================== */
-
- /*
- * Save Configuration to Flash
- * This function makes sure data is not lost after power-off
- */
-void saveConfig() {
-  #ifdef VARIANT_TRANSPOTTER
-    if (saveValue_valid) {
-      (void)config_store_save_legacy();   /* B3: read-only, explicit rejection */
-      #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-        printf("EEPROM write rejected (read-only B3)\r\n");
-      #endif
-    }
-  #endif
-  #if !defined(VARIANT_HOVERBOARD) && !defined(VARIANT_TRANSPOTTER)
-    if (inp_cal_valid || cur_spd_valid) {
-      (void)config_store_save_legacy();   /* B3: read-only, explicit rejection */
-      #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
-        printf("EEPROM write rejected (read-only B3)\r\n");
-      #endif
-    }
-  #endif
-}
-
-
 void poweroff(uint8_t reason) {
   enable = 0;
   /* Invalidate the permission, then force the power stage off immediately
    * instead of waiting for the next FOC interrupt. */
   PowerOutput_Revoke();
-  /* Save the configuration first: the melody and the status frame take time
-   * and the supply can be cut right after the power latch is released. */
-  saveConfig();
   sendPoweroffStatus(reason);
   #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
   printf("-- Motors disabled --\r\n");
@@ -2415,66 +2380,5 @@ void mixerFcn(int16_t rtu_speed, int16_t rtu_steer, int16_t *rty_speedR, int16_t
 }
 
 
-
-/* =========================== Multiple Tap Function =========================== */
-
-  /* multipleTapDet(int16_t u, uint32_t timeNow, MultipleTap *x)
-  * This function detects multiple tap presses, such as double tapping, triple tapping, etc.
-  * Inputs:       u = int16_t (input signal); timeNow = uint32_t (current time)  
-  * Outputs:      x->b_multipleTap (get the output here)
-  */
-void multipleTapDet(int16_t u, uint32_t timeNow, MultipleTap *x) {
-  uint8_t 	b_timeout;
-  uint8_t 	b_hyst;
-  uint8_t 	b_pulse;
-  uint8_t 	z_pulseCnt;
-  uint8_t   z_pulseCntRst;
-  uint32_t 	t_time; 
-
-  // Detect hysteresis
-  if (x->b_hysteresis) {
-    b_hyst = (u > MULTIPLE_TAP_LO);
-  } else {
-    b_hyst = (u > MULTIPLE_TAP_HI);
-  }
-
-  // Detect pulse
-  b_pulse = (b_hyst != x->b_hysteresis);
-
-  // Save time when first pulse is detected
-  if (b_hyst && b_pulse && (x->z_pulseCntPrev == 0)) {
-    t_time = timeNow;
-  } else {
-    t_time = x->t_timePrev;
-  }
-
-  // Create timeout boolean
-  b_timeout = (timeNow - t_time > MULTIPLE_TAP_TIMEOUT);
-
-  // Create pulse counter
-  if ((!b_hyst) && (x->z_pulseCntPrev == 0)) {
-    z_pulseCnt = 0U;
-  } else {
-    z_pulseCnt = b_pulse;
-  }
-
-  // Reset counter if we detected complete tap presses OR there is a timeout
-  if ((x->z_pulseCntPrev >= MULTIPLE_TAP_NR) || b_timeout) {
-    z_pulseCntRst = 0U;
-  } else {
-    z_pulseCntRst = x->z_pulseCntPrev;
-  }
-  z_pulseCnt = z_pulseCnt + z_pulseCntRst;
-
-  // Check if complete tap presses are detected AND no timeout
-  if ((z_pulseCnt >= MULTIPLE_TAP_NR) && (!b_timeout)) {
-    x->b_multipleTap = !x->b_multipleTap;	// Toggle output
-  }
-
-  // Update states
-  x->z_pulseCntPrev = z_pulseCnt;
-  x->b_hysteresis 	= b_hyst;
-  x->t_timePrev 	  = t_time;
-}
 
 
