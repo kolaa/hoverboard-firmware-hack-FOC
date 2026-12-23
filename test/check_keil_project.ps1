@@ -1,13 +1,17 @@
-# Validates the Keil project XML, target list and all referenced file paths.
+# Validates the Keil project XML, targets, referenced paths, defines and include paths.
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
 $projPath = Join-Path $root "MDK-ARM/mainboard-hack.uvprojx"
 $optPath  = Join-Path $root "MDK-ARM/mainboard-hack.uvoptx"
 $mdkDir   = Join-Path $root "MDK-ARM"
+$pioPath  = Join-Path $root "platformio.ini"
+$makePath = Join-Path $root "Makefile"
 
 [xml]$proj = Get-Content -Raw $projPath
 [xml]$opt  = Get-Content -Raw $optPath
+$pioText   = Get-Content -Raw $pioPath
+$makeText  = Get-Content -Raw $makePath
 
 $targets = @($proj.Project.Targets.Target | ForEach-Object { [string]$_.TargetName })
 $expected = @("VARIANT_USART", "USART_ST_RC")
@@ -38,5 +42,60 @@ if ($missingSrc.Count -gt 0) {
   throw "Src files missing from Keil project: $($missingSrc -join ', ')"
 }
 
+function Get-PioEnvDefines([string]$envName) {
+  $pattern = "(?ms)^\[env:$([regex]::Escape($envName))\]\s*(.*?)(?=^\[|\z)"
+  $m = [regex]::Match($pioText, $pattern)
+  if (-not $m.Success) { throw "PlatformIO env not found: $envName" }
+  $body = $m.Groups[1].Value
+  $result = @()
+  $ext = [regex]::Match($body, '(?m)^extends\s*=\s*env:(\S+)')
+  if ($ext.Success) { $result += Get-PioEnvDefines $ext.Groups[1].Value }
+  foreach ($dm in [regex]::Matches($body, '-D\s*([A-Za-z_][A-Za-z0-9_]*(?:=\S+)?)')) {
+    $result += $dm.Groups[1].Value
+  }
+  return @($result | Sort-Object -Unique)
+}
+
+# Include paths expected by the firmware build (same set as PlatformIO's
+# framework include directories).
+$makeIncludes = @()
+$ci = [regex]::Match($makeText, '(?ms)^C_INCLUDES\s*=\s*(.*?)(?=^[A-Za-z_][A-Za-z0-9_]*\s*=|\z)')
+if ($ci.Success) {
+  foreach ($im in [regex]::Matches($ci.Groups[1].Value, '-I\s*([^\s\\]+)')) {
+    $makeIncludes += ($im.Groups[1].Value -replace '\\', '/')
+  }
+}
+$makeIncludes = @($makeIncludes | Sort-Object -Unique)
+if ($makeIncludes.Count -eq 0) { throw "Could not parse Makefile C_INCLUDES" }
+
+foreach ($t in $proj.Project.Targets.Target) {
+  $name = [string]$t.TargetName
+  $defines = @($t.SelectNodes(".//Define") | ForEach-Object { [string]$_.InnerText } |
+               Where-Object { $_.Trim() -ne "" })
+  if ($defines.Count -ne 1) { throw "Expected one non-empty Define block for $name" }
+  $keilDefines = @($defines[0] -split ',' | ForEach-Object { $_.Trim() } |
+                   Where-Object { $_ -ne "" } | Sort-Object -Unique)
+  $pioDefines = @(Get-PioEnvDefines $name)
+  if (($keilDefines -join ",") -ne ($pioDefines -join ",")) {
+    throw "Defines mismatch for ${name}: Keil=[$($keilDefines -join ',')] PlatformIO=[$($pioDefines -join ',')]"
+  }
+
+  $incPaths = @($t.SelectNodes(".//IncludePath") | ForEach-Object { [string]$_.InnerText } |
+                Where-Object { $_.Trim() -ne "" })
+  if ($incPaths.Count -lt 1) { throw "No IncludePath found for $name" }
+  $keilIncludes = @()
+  foreach ($entry in ($incPaths -join ';') -split ';') {
+    $v = $entry.Trim() -replace '\\', '/'
+    if ($v -ne "") {
+      if ($v.StartsWith("../")) { $v = $v.Substring(3) }
+      $keilIncludes += $v
+    }
+  }
+  $keilIncludes = @($keilIncludes | Sort-Object -Unique)
+  if (($keilIncludes -join ";") -ne ($makeIncludes -join ";")) {
+    throw "Include paths mismatch for ${name}: Keil=[$($keilIncludes -join ';')] expected=[$($makeIncludes -join ';')]"
+  }
+}
+
 $uniquePaths = @($paths | Sort-Object -Unique)
-Write-Host "Keil project OK: $($targets.Count) targets, $($uniquePaths.Count) unique file references, all $($srcNames.Count) Src/*.c included"
+Write-Host "Keil project OK: $($targets.Count) targets, $($uniquePaths.Count) unique file references, all $($srcNames.Count) Src/*.c included, defines match PlatformIO, include paths match Makefile"

@@ -60,7 +60,7 @@ For the reverse-engineered schematics of the mainboard, see [20150722_hoverboard
 - `pio run` builds the default `VARIANT_USART` environment.
 - `pio run -e USART_ST_RC` builds the diagnostic image (`BOARD_DIAGNOSTIC_IMAGE=1`); propulsion remains inhibited.
 - Host regression tests for the remaining pure modules and configuration gate: `pwsh ./test/run_host_tests.ps1` (run in CI as well).
-- Keil project validation (targets, all `Src/*.c`, referenced paths): `pwsh ./test/check_keil_project.ps1`.
+- Keil project validation (targets, all `Src/*.c`, referenced paths, defines vs PlatformIO, include paths vs Makefile): `pwsh ./test/check_keil_project.ps1`.
 
 ### Keil MDK-ARM
 - Project: `MDK-ARM/mainboard-hack.uvprojx`.
