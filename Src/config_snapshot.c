@@ -378,10 +378,13 @@ static config_io_result_t read_page(const config_flash_backend_t *io, uint8_t pa
   return io->read(io->ctx, page, 0u, buf, CONFIG_SNAPSHOT_PAGE_BYTES);
 }
 
-static int backend_contract_ok(const config_flash_backend_t *io) {
+static int backend_common_ok(const config_flash_backend_t *io) {
   if (!io) return 0;
-  return io->read && io->program16 && io->erase_page && io->unlock &&
-         io->lock && io->power_ok && io->now_ms;
+  return io->read && io->erase_page && io->unlock && io->lock && io->power_ok && io->now_ms;
+}
+
+static int backend_contract_ok(const config_flash_backend_t *io) {
+  return backend_common_ok(io) && io->program16;
 }
 
 static int io_ready(const config_flash_backend_t *io, uint32_t deadline_ms) {
@@ -654,7 +657,7 @@ config_save_result_t config_snapshot_migration_complete(const config_flash_backe
   if (!io || !rules || !perm || !report || source_page > 1u || target_page > 1u ||
       source_page == target_page) return CONFIG_SAVE_REFUSED;
   if (!permissions_ok(perm) || !perm->service_mode) return CONFIG_SAVE_REFUSED;
-  if (!backend_contract_ok(io)) return CONFIG_SAVE_REFUSED;
+  if (!backend_common_ok(io)) return CONFIG_SAVE_REFUSED;
 
   if (read_page(io, source_page, work_pages[source_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
   if (read_page(io, target_page, work_pages[target_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
@@ -732,7 +735,7 @@ config_save_result_t config_snapshot_migration_rollback(const config_flash_backe
   if (!io || !rules || !perm || !report || source_page > 1u || target_page > 1u ||
       source_page == target_page) return CONFIG_SAVE_REFUSED;
   if (!permissions_ok(perm) || !perm->service_mode) return CONFIG_SAVE_REFUSED;
-  if (!backend_contract_ok(io)) return CONFIG_SAVE_REFUSED;
+  if (!backend_common_ok(io)) return CONFIG_SAVE_REFUSED;
 
   if (read_page(io, source_page, work_pages[source_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
   if (read_page(io, target_page, work_pages[target_page]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
@@ -791,6 +794,11 @@ done:
   return result;
 }
 
+static int legacy_header_like(const uint8_t *page) {
+  uint16_t h = get16(page);
+  return h == 0x0000u || h == 0xEEEEu;
+}
+
 config_save_result_t config_snapshot_service_discard_inactive(const config_flash_backend_t *io,
                                                               const config_snapshot_rules_t *rules,
                                                               const config_save_permissions_t *perm,
@@ -799,7 +807,7 @@ config_save_result_t config_snapshot_service_discard_inactive(const config_flash
   if (report) { report->active_page = 0xFFu; report->discarded_page = 0xFFu; }
   if (!io || !rules || !perm || !report) return CONFIG_SAVE_REFUSED;
   if (!permissions_ok(perm) || !perm->service_mode) return CONFIG_SAVE_REFUSED;
-  if (!backend_contract_ok(io)) return CONFIG_SAVE_REFUSED;
+  if (!backend_common_ok(io)) return CONFIG_SAVE_REFUSED;
 
   if (read_page(io, 0u, work_pages[0]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
   if (read_page(io, 1u, work_pages[1]) != CONFIG_IO_OK) return CONFIG_SAVE_IO_ERROR;
@@ -815,19 +823,28 @@ config_save_result_t config_snapshot_service_discard_inactive(const config_flash
   erased[1] = all_ff(work_pages[1], CONFIG_SNAPSHOT_PAGE_BYTES);
 
   int kept = -1, discarded = -1;
-  if (pg[0].state == CONFIG_SNAP_PAGE_VALID && pg[1].state != CONFIG_SNAP_PAGE_VALID && !erased[1]) {
+  if (pg[0].state == CONFIG_SNAP_PAGE_VALID && pg[1].state != CONFIG_SNAP_PAGE_VALID &&
+      !erased[1] && !legacy_header_like(work_pages[1])) {
     kept = 0; discarded = 1;
-  } else if (pg[1].state == CONFIG_SNAP_PAGE_VALID && pg[0].state != CONFIG_SNAP_PAGE_VALID && !erased[0]) {
+  } else if (pg[1].state == CONFIG_SNAP_PAGE_VALID && pg[0].state != CONFIG_SNAP_PAGE_VALID &&
+             !erased[0] && !legacy_header_like(work_pages[0])) {
     kept = 1; discarded = 0;
-  } else if (!like[0] && !erased[0] && like[1] && pg[1].state != CONFIG_SNAP_PAGE_VALID) {
+  } else if (!like[0] && !erased[0] && get16(work_pages[0]) == 0x0000u &&
+             like[1] && pg[1].state != CONFIG_SNAP_PAGE_VALID) {
     kept = 0; discarded = 1;
-  } else if (!like[1] && !erased[1] && like[0] && pg[0].state != CONFIG_SNAP_PAGE_VALID) {
+  } else if (!like[1] && !erased[1] && get16(work_pages[1]) == 0x0000u &&
+             like[0] && pg[0].state != CONFIG_SNAP_PAGE_VALID) {
     kept = 1; discarded = 0;
+  } else if (erased[1] && !erased[0] && like[0] && pg[0].state != CONFIG_SNAP_PAGE_VALID) {
+    kept = 1; discarded = 0;
+  } else if (erased[0] && !erased[1] && like[1] && pg[1].state != CONFIG_SNAP_PAGE_VALID) {
+    kept = 0; discarded = 1;
   }
 
   if (discarded < 0) {
-    if (pg[0].state == CONFIG_SNAP_PAGE_VALID || pg[1].state == CONFIG_SNAP_PAGE_VALID ||
-        (!like[0] && !erased[0]) || (!like[1] && !erased[1])) {
+    if ((erased[0] && erased[1]) ||
+        (pg[0].state == CONFIG_SNAP_PAGE_VALID && (erased[1] || pg[1].state == CONFIG_SNAP_PAGE_VALID)) ||
+        (pg[1].state == CONFIG_SNAP_PAGE_VALID && erased[0])) {
       return CONFIG_SAVE_NO_CHANGE;
     }
     return CONFIG_SAVE_REFUSED;

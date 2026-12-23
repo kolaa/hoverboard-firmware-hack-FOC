@@ -311,7 +311,7 @@ Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "removing the CONFIG_INVALID
 [IO.File]::WriteAllText($mainPath, $mainOrig)
 
 $utilStatusBroken = $utilOrig.Replace("if (config_store_get_usart_snapshot(&snap))",
-    "if (config_store_status() == CONFIG_STORE_STATUS_LEGACY_CANDIDATE)")
+    "if (config_store_get_usart_snapshot(&snap) || config_store_status() == CONFIG_STORE_STATUS_LEGACY_CANDIDATE)")
 if ($utilStatusBroken -eq $utilOrig) { throw "util snapshot status injection anchor not found" }
 [IO.File]::WriteAllText($utilPath, $utilStatusBroken)
 Expect ((@(Get-ConfigViolations $tmp)).Count -gt 0) "gating new-format snapshot application on legacy status is rejected"

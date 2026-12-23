@@ -1006,6 +1006,38 @@ static void test_recovery_and_reporting(void) {
   b = io_backend(&t);
   expect(config_snapshot_migrate_legacy(&b, &r, &l1, &ps, 0u, 1u, &mrep) == CONFIG_SAVE_REFUSED &&
          t.op_count == 0, "migration refuses a new-format source page");
+
+  /* First provisioning abort: one incomplete page and one erased page can be
+   * discarded to EMPTY without a valid snapshot. */
+  io_init(&t);
+  p.service_mode = 1;
+  l1.generation = 1u;
+  flash_inject_io_error_after(&t.flash, FLASH_OP_PROGRAM16, 0, -1, 1, 1);
+  b = io_backend(&t);
+  expect(config_snapshot_save(&b, &r, &l1, &p, &rep) == CONFIG_SAVE_IO_ERROR,
+         "first provisioning abort leaves page0 incomplete and page1 erased");
+  flash_clear_injections(&t.flash);
+  config_flash_backend_t no_program = b;
+  no_program.program16 = NULL;
+  expect(config_snapshot_service_discard_inactive(&no_program, &r, &ps, &drep) == CONFIG_SAVE_OK &&
+         drep.discarded_page == 0u && drep.active_preserved == 1u,
+         "service discard clears a lone uncommitted page without program16");
+  expect(page_is_ff(&t, 0) && page_is_ff(&t, 1),
+         "discard of the lone incomplete page returns the pair to EMPTY");
+  b = io_backend(&t);
+  expect(config_snapshot_save(&b, &r, &l1, &p, &rep) == CONFIG_SAVE_OK,
+         "provisioning succeeds after discarding the failed first write");
+
+  /* A valid new snapshot plus a valid legacy source must use complete/rollback,
+   * not the generic discard path. */
+  io_init(&t);
+  install_page(&t, 0, legacy);
+  install_page(&t, 1, img1);
+  b = io_backend(&t);
+  int ops = t.op_count;
+  expect(config_snapshot_service_discard_inactive(&b, &r, &ps, &drep) == CONFIG_SAVE_REFUSED &&
+         t.op_count == ops && memcmp(t.flash.pages[0], legacy, sizeof(legacy)) == 0,
+         "discard refuses to erase a valid legacy source beside a new snapshot");
 }
 
 int main(void) {
