@@ -9,7 +9,8 @@ $pioPath  = Join-Path $root "platformio.ini"
 $makePath = Join-Path $root "Makefile"
 
 [xml]$proj = Get-Content -Raw $projPath
-[xml]$opt  = Get-Content -Raw $optPath
+$optRaw    = Get-Content -Raw $optPath
+[xml]$opt  = $optRaw
 $pioText   = Get-Content -Raw $pioPath
 $makeText  = Get-Content -Raw $makePath
 
@@ -22,6 +23,21 @@ if ((($targets | Sort-Object) -join ",") -ne (($expected | Sort-Object) -join ",
 $optTargets = @($opt.ProjectOpt.Target | ForEach-Object { [string]$_.TargetName })
 if ((($optTargets | Sort-Object) -join ",") -ne (($expected | Sort-Object) -join ",")) {
   throw "Unexpected Keil option targets: $($optTargets -join ', ')"
+}
+
+if ($optRaw -match 'GD32') {
+  throw "Keil option file still references a GD32 device/flash algorithm"
+}
+$flashEntries = @($opt.SelectNodes("//TargetDriverDllRegistry/SetRegEntry/Name") |
+                  ForEach-Object { [string]$_.InnerText } |
+                  Where-Object { $_ -match 'FLM' })
+foreach ($entry in $flashEntries) {
+  if ($entry -notmatch 'STM32F103RC' -or $entry -notmatch 'STM32F10x_512\.FLM') {
+    throw "Unexpected Keil flash algorithm entry: $entry"
+  }
+}
+if ($flashEntries.Count -lt 1) {
+  throw "No STM32F103RC flash algorithm configured in Keil option file"
 }
 
 $paths = @($proj.SelectNodes("//FilePath") | ForEach-Object { [string]$_.InnerText })
