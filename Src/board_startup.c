@@ -125,7 +125,7 @@ int board_startup_clock_verify(void) {
   if ((cfgr & RCC_CFGR_HPRE)  != RCC_CFGR_HPRE_DIV1) return 0;
   if ((cfgr & RCC_CFGR_PPRE1) != RCC_CFGR_PPRE1_DIV2) return 0;
   if ((cfgr & RCC_CFGR_PPRE2) != RCC_CFGR_PPRE2_DIV1) return 0;
-  if ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_ACR_LATENCY_2) return 0;
+  if ((FLASH->ACR & FLASH_ACR_LATENCY) != FLASH_LATENCY_2) return 0;
   if (__HAL_RCC_GET_SYSCLK_SOURCE() != RCC_CFGR_SWS_PLL) return 0;
   if (SystemCoreClock != p->sysclk_hz) return 0;
 #endif
