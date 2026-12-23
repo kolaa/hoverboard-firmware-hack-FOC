@@ -18,12 +18,26 @@ $tests = @(
   @{ Name = "board_profile_st"; Src = @("Src/board_profile.c");
      Test = "test/board_profile_test.c"; Inc = @("test/hal_model");
      Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
+  @{ Name = "board_profile_gd"; Src = @("Src/board_profile.c");
+     Test = "test/board_profile_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_GD_RE") },
   @{ Name = "board_safety";    Src = @("Src/board_safety.c");
      Test = "test/board_safety_test.c" },
   @{ Name = "board_safety_diag"; Src = @("Src/board_safety.c");
      Test = "test/board_safety_diag_test.c"; Cflags = @("-DBOARD_DIAGNOSTIC_IMAGE=1") },
   @{ Name = "startup_rx";     Src = @("Src/frame_parser.c", "Src/control_rx.c");
      Test = "test/startup_rx_test.c" },
+  @{ Name = "config_snapshot"; Src = @("Src/config_snapshot.c");
+     Test = "test/config_snapshot_test.c" },
+  @{ Name = "config_flash_read"; Src = @("Src/config_flash_read.c", "Src/board_profile.c",
+                                         "test/eeprom_host/flash_model.c");
+     Test = "test/config_flash_read_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
+  @{ Name = "config_store"; Src = @("Src/config_store.c", "Src/config_snapshot.c",
+                                    "Src/config_flash_read.c", "Src/board_profile.c",
+                                    "test/eeprom_host/flash_model.c");
+     Test = "test/config_store_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL") },
   @{ Name = "arm_intent";     Src = @("Src/arm_intent.c");
      Test = "test/arm_intent_test.c" },
   @{ Name = "power_output";   Src = @("Src/power_output.c");

@@ -14,6 +14,15 @@ jobs:
     - name: Host tests
       shell: pwsh
       run: ./test/run_host_tests.ps1
+    - name: Keil project check
+      shell: pwsh
+      run: ./test/check_keil_project.ps1
+    - name: Install ARM GCC for Make
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc-arm-none-eabi
+    - name: Make build (VARIANT_USART)
+      run: make -e VARIANT=VARIANT_USART -j2
     - name: PlatformIO Install
       run: |
         python -m pip install --upgrade pip
