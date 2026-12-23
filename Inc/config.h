@@ -146,7 +146,6 @@
 
 #define PRI_INPUT1             3, -1000, 0, 1000, 0
 #define PRI_INPUT2             3, -1000, 0, 1000, 0
-#define FLASH_WRITE_KEY        0x1002
 // ######################## END OF VARIANT_USART SETTINGS #########################
 
 // ########################### UART SETTINGS ############################

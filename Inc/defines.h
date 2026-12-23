@@ -31,7 +31,7 @@
 #define POWEROFF_REASON_BATTERY      1
 #define POWEROFF_REASON_TEMPERATURE  2
 #define POWEROFF_REASON_INACTIVITY   3
-#define POWEROFF_REASON_BUTTON       4
+#define POWEROFF_REASON_BUTTON       4   /* reserved: power button input removed */
 #define POWEROFF_REASON_ERROR        5
 
 // Firmware version
@@ -55,7 +55,7 @@
 #define DIAG_STATUS_ENABLED        (1 << 0)
 #define DIAG_STATUS_ARMED          (1 << 1)
 #define DIAG_STATUS_TIMEOUT_LATCH  (1 << 2)
-#define DIAG_STATUS_BUTTON_INHIBIT (1 << 3)
+#define DIAG_STATUS_BUTTON_INHIBIT (1 << 3)   /* reserved: power button input removed */
 #define DIAG_STATUS_INPUT_TIMEOUT  (1 << 4)
 #define DIAG_STATUS_CMD_STALE      (1 << 5)
 

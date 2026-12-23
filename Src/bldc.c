@@ -187,11 +187,11 @@ void DMA1_Channel1_IRQHandler(void) {
 
   power_output_inputs_t poi;
   poi.armValid        = (enable && !controlTimeoutLatched && !mainLoopStale &&
-                         !commandStale && !buttonInhibit &&
+                         !commandStale &&
                          board_safety_allow_enable(1)) ? 1 : 0;
   poi.neutralFresh    = (consecutiveNeutralFrames > 0) ? 1 : 0;
   poi.inputsValid     = (!timeoutFlgADC && !timeoutFlgSerial && !timeoutFlgGen &&
-                         !mainLoopStale && !commandStale && !buttonInhibit) ? 1 : 0;
+                         !mainLoopStale && !commandStale) ? 1 : 0;
   poi.noFault         = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 0 : 1;
   poi.powerOk         = powerOk;
   poi.adcFresh        = (!timeoutFlgADC && !adcDmaError) ? 1 : 0;

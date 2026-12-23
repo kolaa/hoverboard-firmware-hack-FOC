@@ -51,9 +51,6 @@ ArmDecision ArmSession_Handle(ArmSession *s, const ArmRequest *req) {
   if (req->motorFault) {
     d.result = ARM_RESULT_REJECTED;
     d.reason = ARM_REASON_MOTOR_FAULT;
-  } else if (req->buttonInhibit) {
-    d.result = ARM_RESULT_REJECTED;
-    d.reason = ARM_REASON_BUTTON;
   } else if (!req->inputValid) {
     d.result = ARM_RESULT_REJECTED;
     d.reason = ARM_REASON_NO_INPUT;

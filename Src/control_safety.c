@@ -38,12 +38,12 @@ ControlSafetyOutput ControlSafety_Update(ControlSafety *cs, const ControlSafetyI
   /* Anything that forbids driving requires a fresh neutral confirmation.
    * The latch does not block the confirmation itself, otherwise it could
    * never be cleared (re-arm is what clears it in the caller). */
-  if ((in->errCode || in->buttonInhibit || in->timeoutLatched ||
+  if ((in->errCode || in->timeoutLatched ||
        !in->commandFresh || !in->armAllowed) &&
       cs->state != CS_COMM_LOST) {
     cs->state = CS_WAIT_NEUTRAL;
   }
-  /* The motor was disabled by someone else (button, error, ...) */
+  /* The motor was disabled by someone else (error, ...) */
   if (cs->state == CS_RUNNING && !in->motorEnabled) {
     cs->state = CS_WAIT_NEUTRAL;
   }
@@ -52,7 +52,7 @@ ControlSafetyOutput ControlSafety_Update(ControlSafety *cs, const ControlSafetyI
    * Never in the same call that requested the neutral reset. */
   if (!out.resetNeutral &&
       cs->state == CS_WAIT_NEUTRAL &&
-      in->inputValid && in->commandFresh && !in->errCode && !in->buttonInhibit &&
+      in->inputValid && in->commandFresh && !in->errCode &&
       in->armAllowed &&
       in->neutralFrames >= CS_NEUTRAL_MIN_FRAMES &&
       (uint32_t)(in->nowMs - in->neutralStartMs) >= CS_NEUTRAL_MIN_MS) {

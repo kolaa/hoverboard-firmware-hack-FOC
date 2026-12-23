@@ -93,7 +93,6 @@ volatile uint32_t lastMainLoopTick     = 0;  // main loop is alive
 volatile uint32_t lastValidCommandTick  = 0;  // last validated command received
 volatile uint32_t validCommandCounter   = 0;  // incremented for every validated command
 volatile uint8_t  controlTimeoutLatched = 0;  // control timeout occurred: neutral required to re-arm
-volatile uint8_t  buttonInhibit         = 0;  // power button sequence in progress
 ArmIntent         armIntent;                     // logical ARM intent, fences old MOE requests
 
 volatile uint32_t uartErrorCount     = 0;  // UART hardware errors (ORE/FE/NE/PE, DMA)
@@ -730,7 +729,7 @@ static void handleArmCommand(SerialArmCommand *cmd) {
     armRequested = 0;
     enable = 0;
     sendArmStatus(ARM_STATE_DISARMED, cmd->command, ARM_RESULT_REJECTED,
-                  ARM_REASON_NO_INPUT, cmd->session_id, cmd->sequence);
+                  ARM_REASON_CONFIG, cmd->session_id, cmd->sequence);
     return;
   }
 
@@ -739,7 +738,6 @@ static void handleArmCommand(SerialArmCommand *cmd) {
   req.sequence      = cmd->sequence;
   req.command       = cmd->command;
   req.motorFault    = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 1 : 0;
-  req.buttonInhibit = buttonInhibit;
   req.inputValid    = (timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen ||
                        ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS) ||
                        !ControlRx_ArmAllowed(&controlPermission)) ? 0 : 1;

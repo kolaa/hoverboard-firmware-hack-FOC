@@ -26,9 +26,10 @@
 #define ARM_REASON_MOTOR_FAULT    2
 #define ARM_REASON_STALE          3
 #define ARM_REASON_BAD_COMMAND    4
-#define ARM_REASON_BUTTON         5
+#define ARM_REASON_BUTTON         5   /* reserved: power button input removed */
 #define ARM_REASON_EMERGENCY      6
 #define ARM_REASON_NO_INPUT       7
+#define ARM_REASON_CONFIG         8   /* no valid configuration snapshot */
 
 typedef struct {
   uint16_t activeSession;
@@ -41,7 +42,6 @@ typedef struct {
   uint16_t sequence;
   uint8_t  command;        // ARM_CMD_ARM / ARM_CMD_DISARM
   uint8_t  motorFault;
-  uint8_t  buttonInhibit;
   uint8_t  inputValid;     // fresh command, no timeout
   uint8_t  neutral;        // current command is neutral
 } ArmRequest;

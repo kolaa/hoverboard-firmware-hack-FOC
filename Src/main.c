@@ -211,7 +211,6 @@ static void fillDiagnostics(SerialDiagnostics *d, uint8_t type) {
   d->status_flags   = (enable ? DIAG_STATUS_ENABLED : 0)
                     | (controlState == 1 ? DIAG_STATUS_ARMED : 0)
                     | (controlTimeoutLatched ? DIAG_STATUS_TIMEOUT_LATCH : 0)
-                    | (buttonInhibit ? DIAG_STATUS_BUTTON_INHIBIT : 0)
                     | ((timeoutFlgADC || timeoutFlgSerial || timeoutFlgGen) ? DIAG_STATUS_INPUT_TIMEOUT : 0)
                     | ((age > CONTROL_TIMEOUT_MS) ? DIAG_STATUS_CMD_STALE : 0);
   d->command_age_ms = (age > 0xFFFF) ? 0xFFFF : (uint16_t)age;
@@ -533,13 +532,13 @@ int main(void) {
       uint8_t cmdStale     = ((HAL_GetTick() - lastValidCommandTick) > CONTROL_TIMEOUT_MS);
       uint8_t errCode      = (rtY_Left.z_errCode || rtY_Right.z_errCode) ? 1 : 0;
 
-      /* Do not keep a neutral confirmation from before a gap / error / button press */
-      if (cmdStale || inputTimeout || errCode || buttonInhibit) {
+      /* Do not keep a neutral confirmation from before a gap / error */
+      if (cmdStale || inputTimeout || errCode) {
         resetNeutralConfirmation();
       }
 
       /* Current blocking conditions revoke the permission immediately */
-      if (errCode || buttonInhibit || cmdStale || inputTimeout) {
+      if (errCode || cmdStale || inputTimeout) {
         armRequested = 0;
         revokeMoeIntent();
       }
@@ -565,7 +564,6 @@ int main(void) {
       safeIn.inputValid     = !inputTimeout;
       safeIn.commandFresh   = !cmdStale;
       safeIn.errCode        = errCode;
-      safeIn.buttonInhibit  = buttonInhibit;
       safeIn.timeoutLatched = controlTimeoutLatched;
       safeIn.motorEnabled   = enable;
       safeIn.neutralFrames  = consecutiveNeutralFrames;

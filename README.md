@@ -59,6 +59,7 @@ For the reverse-engineered schematics of the mainboard, see [20150722_hoverboard
 ### PlatformIO
 - `pio run` builds the default `VARIANT_USART` environment.
 - `pio run -e USART_ST_RC` builds the diagnostic image (`BOARD_DIAGNOSTIC_IMAGE=1`); propulsion remains inhibited.
+- Host regression tests for the remaining pure modules: `pwsh ./test/run_host_tests.ps1` (run in CI as well).
 
 ### Keil MDK-ARM
 - Project: `MDK-ARM/mainboard-hack.uvprojx`.
@@ -75,6 +76,12 @@ For the reverse-engineered schematics of the mainboard, see [20150722_hoverboard
 ### Safety and configuration storage
 - `REQUIRE_EXPLICIT_ARM`: motors can run only after an explicit ARM command on the control UART and a confirmed neutral command.
 - Motor limits and input calibration are loaded from new-format configuration snapshots (`Src/config_store.c`, `Src/config_snapshot.c`). The legacy EEPROM emulation path is removed.
+
+### Provisioning and legacy migration
+- This firmware is read-only for configuration: it does not erase or program the EEPROM pages. A valid `CFG4` snapshot must be provisioned externally (SWD/service tool) into page 0 or page 1 (`0x08010000` / `0x08020000`) with the current board binding (profile, board variant, USART variant code, schema and MCU UID).
+- A blank board reports `CONFIG_STORE_STATUS_EMPTY`. Diagnostics and telemetry work, but ARM is rejected with `ARM_REASON_CONFIG` (8) and the power stage stays inhibited until a valid snapshot is present.
+- A board with legacy EEPROM contents reports `CONFIG_STORE_STATUS_INVALID` and enters the terminal `configInvalidServiceLoop` (diagnostics and DISARM only). In-firmware legacy migration is not included in this branch; upgrading such a board requires erasing/replacing the legacy pages via SWD/service tooling.
+- `USART_ST_RC` is a diagnostic image: propulsion stays inhibited regardless of the stored configuration.
 
 ---
 ## FOC Firmware
