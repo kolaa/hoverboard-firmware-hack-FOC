@@ -475,6 +475,11 @@
               <FilePath>..\Src\board_startup.c</FilePath>
             </File>
             <File>
+              <FileName>power_recovery.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_recovery.c</FilePath>
+            </File>
+            <File>
               <FileName>control_rx.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\control_rx.c</FilePath>
@@ -1152,6 +1157,11 @@
               <FileName>board_startup.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\board_startup.c</FilePath>
+            </File>
+            <File>
+              <FileName>power_recovery.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\power_recovery.c</FilePath>
             </File>
             <File>
               <FileName>control_rx.c</FileName>

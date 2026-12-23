@@ -165,16 +165,23 @@ int board_startup_tick_verify(void) {
   return 1;
 }
 
+__weak uint32_t board_startup_read_flash_size_kib(void) {
+  return (uint32_t)(*(volatile uint16_t *)0x1FFFF7E0u);
+}
+
 int board_startup_profile_verify(void) {
   const board_profile_t *p = board_profile_get();
 #if defined(BOARD_PROFILE_USART_ST_RC)
   /* STM32F103 high-density family. RC/RD/RE share it, the Flash size below
    * distinguishes them; RAM size is not readable and is taken from the
-   * density-defined profile value. */
-  if ((DBGMCU->IDCODE & 0xFFFu) != 0x414u) return 0;
-
+   * density-defined profile value.
+   *
+   * Do not gate startup on DBGMCU_IDCODE: on STM32F10x the debug registers
+   * are only readable through an attached debug port (ST errata: user-mode
+   * reads return zero/undefined values). Relying on it made a power-cycle
+   * look like a profile mismatch while a debugger-assisted reset passed. */
   board_observed_t o = {0};
-  o.flash_kib       = (uint32_t)(*(volatile uint16_t *)0x1FFFF7E0u);
+  o.flash_kib       = board_startup_read_flash_size_kib();
   o.ram_kib         = p->ram_kib;
   o.app_limit_bytes = p->app_limit_bytes;
   o.eeprom_page0    = p->eeprom_page0;
@@ -190,27 +197,61 @@ int board_startup_profile_verify(void) {
 
 static volatile uint8_t powerOkLatched = 0;
 static volatile uint8_t powerFaultLatched = 0;   /* sticky until reset */
+static uint8_t pvdConfigured = 0;
+
+static void power_pvd_configure(void) {
+#if defined(BOARD_PROFILE_USART_ST_RC)
+  if (!pvdConfigured) {
+    __HAL_RCC_PWR_CLK_ENABLE();
+    MODIFY_REG(PWR->CR, PWR_CR_PLS, PWR_PVDLEVEL_7);
+    SET_BIT(PWR->CR, PWR_CR_PVDE);
+    busy_wait(2000u);                                  /* detector settling */
+    pvdConfigured = 1;
+  }
+#else
+  (void)pvdConfigured;
+#endif
+}
+
+int board_startup_power_is_stable_now(void) {
+#if defined(BOARD_PROFILE_USART_ST_RC)
+  power_pvd_configure();
+  return ((PWR->CR & PWR_CR_PLS) == PWR_PVDLEVEL_7) &&
+         ((PWR->CR & PWR_CR_PVDE) != 0) &&
+         ((PWR->CSR & PWR_FLAG_PVDO) == 0);
+#else
+  return 0;
+#endif
+}
+
+void board_startup_power_wait_stable(void) {
+#if defined(BOARD_PROFILE_USART_ST_RC)
+  power_pvd_configure();
+  /* Wait for the PVD to release, then require it to stay released for a
+   * continuous window. This keeps startup from running identity/Flash reads
+   * while the supply is still ramping or bouncing. */
+  for (;;) {
+    while ((PWR->CSR & PWR_FLAG_PVDO) != 0) {
+      __NOP();
+    }
+    uint32_t stable = 0u;
+    for (uint32_t i = 0u; i < 200000u; i++) {
+      if ((PWR->CSR & PWR_FLAG_PVDO) != 0) break;
+      __NOP();
+      stable++;
+    }
+    if (stable == 200000u) return;
+  }
+#else
+  (void)pvdConfigured;
+#endif
+}
 
 int board_startup_power_is_ok(void) { return (powerOkLatched != 0) && (powerFaultLatched == 0); }
 
 int board_startup_power_verify(void) {
 #if defined(BOARD_PROFILE_USART_ST_RC)
-  /* PVD level 111: rising threshold ~3.00 V max, falling ~2.66 V min
-   * (STM32F103 datasheet). Above the threshold PVDO is 0. This check is a
-   * point-in-time qualification, not continuous supervision: it is called at
-   * each startup transition and before any Flash operation.
-   * Flash-operation protection under a dip stays in B3-B4. */
-  static uint8_t configured = 0;
-  if (!configured) {
-    __HAL_RCC_PWR_CLK_ENABLE();
-    MODIFY_REG(PWR->CR, PWR_CR_PLS, PWR_PVDLEVEL_7);
-    SET_BIT(PWR->CR, PWR_CR_PVDE);
-    busy_wait(2000u);                                  /* detector settling */
-    configured = 1;
-  }
-  int ok = ((PWR->CR & PWR_CR_PLS) == PWR_PVDLEVEL_7) &&
-           ((PWR->CR & PWR_CR_PVDE) != 0) &&
-           ((PWR->CSR & PWR_FLAG_PVDO) == 0);
+  int ok = board_startup_power_is_stable_now();
   if (!ok) powerFaultLatched = 1;   /* a dip is remembered even if it was brief */
   powerOkLatched = ok ? 1 : 0;
   return ok;
@@ -220,20 +261,37 @@ int board_startup_power_verify(void) {
 #endif
 }
 
-void board_startup_power_hold(void) {
+extern uint8_t enable;   /* motor enable, defined in bldc.c */
+
+static void force_outputs_off_now(void) {
+  __HAL_RCC_TIM1_CLK_ENABLE();
+  __HAL_RCC_TIM8_CLK_ENABLE();
+  TIM1->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  TIM8->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
+  TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = TIM1->CCR4 = 0;
+  TIM8->CCR1 = TIM8->CCR2 = TIM8->CCR3 = TIM8->CCR4 = 0;
 }
 
-extern uint8_t enable;   /* motor enable, defined in bldc.c */
+void board_startup_power_recover(void) {
+  __disable_irq();
+  enable = 0;
+  force_outputs_off_now();
+  board_startup_power_wait_stable();
+  NVIC_SystemReset();
+  for (;;) {
+    __NOP();
+  }
+}
+
+void board_startup_power_hold(void) {
+}
 
 void board_startup_fail(board_diag_reason_t reason) {
   board_safety_latch(reason);
   enable = 0;
 
   /* Force both bridges off, whatever ran before. */
-  TIM1->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
-  TIM8->BDTR &= ~(TIM_BDTR_MOE | TIM_BDTR_AOE);
-  TIM1->CCR1 = TIM1->CCR2 = TIM1->CCR3 = TIM1->CCR4 = 0;
-  TIM8->CCR1 = TIM8->CCR2 = TIM8->CCR3 = TIM8->CCR4 = 0;
+  force_outputs_off_now();
 
   /* Terminal safe state: no UART command processing, no arming path, no
    * dependency on SysTick or a working UART. The reason is in RAM and is also

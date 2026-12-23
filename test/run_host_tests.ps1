@@ -25,6 +25,13 @@ $tests = @(
      Test = "test/board_safety_test.c" },
   @{ Name = "board_safety_diag"; Src = @("Src/board_safety.c");
      Test = "test/board_safety_diag_test.c"; Cflags = @("-DBOARD_DIAGNOSTIC_IMAGE=1") },
+  @{ Name = "power_recovery"; Src = @("Src/power_recovery.c");
+     Test = "test/power_recovery_test.c" },
+  @{ Name = "board_startup_profile";
+     Src = @("Src/board_startup.c", "Src/board_profile.c");
+     Test = "test/board_startup_profile_test.c"; Inc = @("test/hal_model");
+     Cflags = @("-DVARIANT_USART", "-DBOARD_PROFILE_USART_ST_RC", "-DTIMER_FLAGS_HOST_MODEL",
+                "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections") },
   @{ Name = "startup_rx";     Src = @("Src/frame_parser.c", "Src/control_rx.c");
      Test = "test/startup_rx_test.c" },
   @{ Name = "config_snapshot"; Src = @("Src/config_snapshot.c");

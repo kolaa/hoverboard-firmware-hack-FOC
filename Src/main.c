@@ -36,6 +36,9 @@
 #include "board_startup.h"
 #include "config_store.h"
 #include "power_output_runtime.h"
+#include "power_recovery.h"
+
+#define POWER_RECOVERY_HOLD_MS 500u
 
 HAL_StatusTypeDef SystemClock_Config(void);
 static HAL_StatusTypeDef MX_IWDG_Init(void);
@@ -330,6 +333,7 @@ static uint16_t rate = RATE; // Adjustable rate to support multiple drive modes 
 /* Motor arming state machine (see control_safety.c). It only allows the
  * motors to run after valid data AND a confirmed neutral command. */
 static ControlSafety motorSafety;
+static power_recovery_t powerRecovery;
 
 
 /* Fence the current logical ARM intent before dropping the outputs, so an
@@ -398,6 +402,10 @@ int main(void) {
   board_safety_init();
   ArmIntent_Init(&armIntent);
   readResetReason();        // capture and clear the reset cause before anything else
+  /* Require a settled supply before PLL/identity/Flash reads. A power switch
+   * closing with a slow or bouncing rail must not be mistaken for a clock or
+   * hardware-profile failure. Bridges are already forced safe. */
+  board_startup_power_wait_stable();
   __HAL_RCC_AFIO_CLK_ENABLE();
   HAL_NVIC_SetPriorityGrouping(NVIC_PRIORITYGROUP_4);
   /* System interrupt init*/
@@ -420,8 +428,10 @@ int main(void) {
       !board_startup_clock_verify() ||
       !board_startup_systick_verify() ||
       !board_startup_tick_verify()) {
+    if (!board_startup_power_is_stable_now()) board_startup_power_recover();
     board_startup_fail(BOARD_DIAG_CLOCK_INIT);
   }
+  if (!board_startup_power_verify()) board_startup_power_recover();
 
   /* Enable the DWT cycle counter (used to measure the FOC interrupt duration) */
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
@@ -432,31 +442,36 @@ int main(void) {
   /* Independent watchdog: reset the board if the firmware hangs. The
    * configuration is verified by readback before anything else runs. */
   if (MX_IWDG_Init() != HAL_OK || !board_startup_watchdog_verify()) {
+    if (!board_startup_power_is_stable_now()) board_startup_power_recover();
     board_startup_fail(BOARD_DIAG_WATCHDOG_INIT);
   }
   if (!board_startup_profile_verify()) {
-    board_startup_fail(BOARD_DIAG_PROFILE_MISMATCH);
+    /* Re-read once after requalifying the supply: a marginal rail during
+     * power-up must not permanently latch a false profile mismatch. */
+    board_startup_power_wait_stable();
+    if (!board_startup_profile_verify()) {
+      if (!board_startup_power_is_stable_now()) board_startup_power_recover();
+      board_startup_fail(BOARD_DIAG_PROFILE_MISMATCH);
+    }
   }
-  if (!board_startup_power_verify()) {
-    board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
-  }
+  if (!board_startup_power_verify()) board_startup_power_recover();
 
   HAL_Delay(STARTUP_DELAY_MS); // Wait to prevent spurious power-on when MCU is briefly back-powered (e.g. via UART). If the supply disappears, the MCU will simply lose power and not latch on.
   if (!board_startup_power_verify()) {          // re-check after the delay
-    board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
+    board_startup_power_recover();
   }
 
   __HAL_RCC_DMA1_CLK_DISABLE();
   MX_GPIO_Init();
   board_startup_power_hold();   // power latch only; the bridges stay inhibited
   if (!board_startup_power_verify()) {          // re-check after the latch engaged
-    board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
+    board_startup_power_recover();
   }
   BLDC_Init();         // BLDC Controller Init (sets the default limits)
   Input_Lim_Init();    // Input Limitations Init
   Input_Init();        // Input Init (UART/PPM/PWM, no EEPROM)
   if (!board_startup_power_verify()) {          // never read EEPROM after a dip
-    board_startup_fail(BOARD_DIAG_POWER_UNSTABLE);
+    board_startup_power_recover();
   }
   if (!configLoad()) { // EEPROM read is separate from Input_Init
     #if defined(DEBUG_SERIAL_USART2) || defined(DEBUG_SERIAL_USART3)
@@ -485,6 +500,7 @@ int main(void) {
   int16_t board_temp_adcFilt  = adc_buffer.temp;
 
   ControlSafety_Init(&motorSafety);
+  power_recovery_init(&powerRecovery);
   /* All early checks passed: allow the normal arming path to drive outputs.
    * Any latched reason keeps the image inhibited for its whole lifetime. */
   if (!board_safety_authorize_startup() && !board_safety_image_is_diagnostic()) {
@@ -507,6 +523,19 @@ int main(void) {
     if (!board_startup_power_verify() || !board_startup_power_is_ok()) {
       board_safety_latch(BOARD_DIAG_POWER_UNSTABLE);
       revokeMoeIntent();
+    }
+
+    /* A late runtime dip must not leave the board permanently inhibited.
+     * Keep both bridges off until the rail has been continuously stable for
+     * the hold interval, then reset into the normal DISARMED startup state. */
+    uint8_t recoverSupply = 0;
+    if (board_safety_first_cause() == BOARD_DIAG_POWER_UNSTABLE &&
+        board_startup_power_is_stable_now()) {
+      recoverSupply = 1;
+    }
+    if (power_recovery_update(&powerRecovery, recoverSupply, HAL_GetTick(),
+                              POWER_RECOVERY_HOLD_MS)) {
+      board_startup_power_recover();
     }
 
     // Process USART Rx data in the main loop (the IDLE ISR only flags it)

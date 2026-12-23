@@ -132,6 +132,8 @@ extern uint32_t SystemCoreClock;
 
 #define FLASH_ACR_LATENCY   0x00000007u
 #define FLASH_ACR_LATENCY_2 0x00000002u
+#define FLASH_LATENCY_2     0x00000002u
+void NVIC_SystemReset(void);
 
 #define IWDG_SR_PVU 0x00000001u
 #define IWDG_SR_RVU 0x00000002u

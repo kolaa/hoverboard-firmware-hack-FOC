@@ -38,6 +38,19 @@ int board_startup_profile_verify(void);
 int board_startup_power_verify(void);
 int board_startup_power_is_ok(void);
 
+/* Raw point-in-time supply qualification; does not latch a sticky fault. */
+int board_startup_power_is_stable_now(void);
+
+/* Wait with outputs inhibited until the supply is continuously above PVD.
+ * Must not be used to qualify a mid-run dip; runtime faults keep the bridge
+ * inhibit latched and recover only through board_startup_power_recover(). */
+void board_startup_power_wait_stable(void);
+
+/* Force outputs off, wait for stable supply, then reset into normal startup.
+ * Clears the sticky power-fault latch; the board returns DISARMED and needs a
+ * fresh ARM/neutral sequence. Never returns. */
+void board_startup_power_recover(void) __attribute__((noreturn));
+
 /* Drive only the power-latch pin; never authorizes the bridges. */
 void board_startup_power_hold(void);
 
